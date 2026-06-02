@@ -324,7 +324,7 @@ class ApiClient {
       const contentType = response.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
         const text = await response.text();
-        return text ? JSON.parse(text) : null;
+        return text ? JSON.parse(text) : null as unknown as T;
       }
 
       return response.json();
