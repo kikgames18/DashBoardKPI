@@ -1,55 +1,37 @@
 import { useState } from 'react';
+import { Outlet } from 'react-router-dom';
+import { Menu } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { Sidebar } from './Sidebar';
-import { Header } from './Header';
-import { DashboardPage } from '../pages/DashboardPage';
-import { OrdersPage } from '../pages/OrdersPage';
-import { TechniciansPage } from '../pages/TechniciansPage';
-import { HelpPage } from '../pages/HelpPage';
-import { ProfilePage } from '../pages/ProfilePage';
-import { AuditLogPage } from '../pages/AuditLogPage';
-import { BackupPage } from '../pages/BackupPage';
 
 export function Dashboard() {
-  const [currentPage, setCurrentPage] = useState('dashboard');
   const { loading } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
       </div>
     );
   }
 
-  const renderPage = () => {
-    switch (currentPage) {
-      case 'dashboard':
-        return <DashboardPage />;
-      case 'orders':
-        return <OrdersPage />;
-      case 'technicians':
-        return <TechniciansPage />;
-      case 'help':
-        return <HelpPage />;
-      case 'profile':
-        return <ProfilePage />;
-      case 'audit':
-        return <AuditLogPage />;
-      case 'backup':
-        return <BackupPage />;
-      default:
-        return <DashboardPage />;
-    }
-  };
-
   return (
-    <div className="flex h-screen bg-slate-50 dark:bg-gray-900">
-      <Sidebar currentPage={currentPage} onPageChange={setCurrentPage} />
-      <div className="flex-1 flex flex-col overflow-hidden lg:ml-0">
-        <Header />
+    <div className="flex h-screen overflow-x-hidden bg-slate-50 dark:bg-gray-900">
+      <Sidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <header className="flex h-14 items-center gap-3 border-b border-gray-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-[14px] text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            title="Открыть меню"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          </header>
         <main className="flex-1 overflow-auto bg-gray-50 dark:bg-gray-900">
-          {renderPage()}
+          <Outlet />
         </main>
       </div>
     </div>

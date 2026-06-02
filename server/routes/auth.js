@@ -4,7 +4,40 @@ import { hashPassword, comparePassword, generateToken } from '../auth.js';
 
 const router = express.Router();
 
-// Login
+/**
+ * @swagger
+ * /auth/login:
+ *   post:
+ *     summary: Авторизация пользователя
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email, password]
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               password:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Успешный вход
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 token:
+ *                   type: string
+ *                 user:
+ *                   $ref: '#/components/schemas/Profile'
+ *       401:
+ *         description: Неверный email или пароль
+ */
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -14,10 +47,7 @@ router.post('/login', async (req, res) => {
     }
 
     // Check if user exists in profiles table
-    const userResult = await pool.query(
-      'SELECT * FROM profiles WHERE email = $1',
-      [email]
-    );
+    const userResult = await pool.query('SELECT * FROM profiles WHERE email = $1', [email]);
 
     let user = userResult.rows[0];
 
@@ -37,6 +67,17 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
+    // Link to existing CRM customer by phone (if not linked yet)
+    if (user.phone && user.role === 'user') {
+      const cleanedPhone = user.phone.replace(/\D/g, '');
+      await pool.query(
+        `UPDATE customers SET profile_id = $1
+         WHERE profile_id IS NULL
+           AND regexp_replace(phone, '\D', '', 'g') = $2`,
+        [user.id, cleanedPhone],
+      );
+    }
+
     const token = generateToken(user.id, user.role);
 
     res.json({
@@ -45,6 +86,7 @@ router.post('/login', async (req, res) => {
         id: user.id,
         email: user.email,
         full_name: user.full_name,
+        phone: user.phone,
         role: user.role,
       },
     });
@@ -54,24 +96,48 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// Register
-router.post('/register', async (req, res) => {
-  try {
-    const { email, password, fullName } = req.body;
+/**
+ * @swagger
+ * /auth/register:
+ *   post:
+ *     summary: Регистрация нового пользователя
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email, password, fullName]
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               password:
+ *                 type: string
+ *                 minLength: 6
+ *               fullName:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Пользователь создан
+ *       400:
+ *         description: Пользователь уже существует
+ */
+  router.post('/register', async (req, res) => {
+    try {
+      const { email, password, fullName, phone } = req.body;
 
-    if (!email || !password || !fullName) {
-      return res.status(400).json({ error: 'Email, password, and full name are required' });
-    }
+      if (!email || !password || !fullName) {
+        return res.status(400).json({ error: 'Email, password, and full name are required' });
+      }
 
     if (password.length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
     // Check if user already exists
-    const existingUser = await pool.query(
-      'SELECT id FROM profiles WHERE email = $1',
-      [email]
-    );
+    const existingUser = await pool.query('SELECT id FROM profiles WHERE email = $1', [email]);
 
     if (existingUser.rows.length > 0) {
       return res.status(400).json({ error: 'User already exists' });
@@ -85,10 +151,25 @@ router.post('/register', async (req, res) => {
 
     // Create profile
     await pool.query(
-      `INSERT INTO profiles (id, email, full_name, role, password_hash) 
-       VALUES ($1, $2, $3, $4, $5)`,
-      [userId, email, fullName, 'user', passwordHash]
+      `INSERT INTO profiles (id, email, full_name, phone, role, password_hash) 
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [userId, email, fullName, phone || null, 'user', passwordHash],
     );
+
+    // Link to existing CRM customer by phone
+    if (phone) {
+      const cleanedPhone = phone.replace(/\D/g, '');
+      const customerResult = await pool.query(
+        `UPDATE customers SET profile_id = $1
+         WHERE profile_id IS NULL
+           AND regexp_replace(phone, '\D', '', 'g') = $2
+         RETURNING id`,
+        [userId, cleanedPhone],
+      );
+      if (customerResult.rows.length > 0) {
+        console.log(`Linked profile ${userId} to customer ${customerResult.rows[0].id}`);
+      }
+    }
 
     const token = generateToken(userId, 'user');
 
@@ -98,6 +179,7 @@ router.post('/register', async (req, res) => {
         id: userId,
         email,
         full_name: fullName,
+        phone: phone || null,
         role: 'user',
       },
     });
@@ -107,7 +189,20 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// Get current user
+/**
+ * @swagger
+ * /auth/me:
+ *   get:
+ *     summary: Получить текущего пользователя
+ *     tags: [Auth]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Данные пользователя
+ *       401:
+ *         description: Не авторизован
+ */
 router.get('/me', async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
@@ -120,8 +215,8 @@ router.get('/me', async (req, res) => {
     const decoded = verifyToken(token);
 
     const result = await pool.query(
-      'SELECT id, email, full_name, role FROM profiles WHERE id = $1',
-      [decoded.userId]
+      'SELECT id, email, full_name, phone, role FROM profiles WHERE id = $1',
+      [decoded.userId],
     );
 
     if (result.rows.length === 0) {
@@ -162,10 +257,7 @@ router.post('/change-password', async (req, res) => {
     }
 
     // Get user with password hash
-    const userResult = await pool.query(
-      'SELECT * FROM profiles WHERE id = $1',
-      [decoded.userId]
-    );
+    const userResult = await pool.query('SELECT * FROM profiles WHERE id = $1', [decoded.userId]);
 
     if (userResult.rows.length === 0) {
       return res.status(404).json({ error: 'User not found' });
@@ -173,11 +265,8 @@ router.post('/change-password', async (req, res) => {
 
     const user = userResult.rows[0];
 
-    // Verify current password
-    // For test admin user, allow simple password check
-    if (user.email === 'admin@service.ru' && currentPassword === 'admin123') {
-      // Allow password change for test admin
-    } else if (user.password_hash) {
+    // Verify current password against the stored hash only.
+    if (user.password_hash) {
       const isValid = await comparePassword(currentPassword, user.password_hash);
       if (!isValid) {
         return res.status(401).json({ error: 'Current password is incorrect' });
@@ -192,27 +281,27 @@ router.post('/change-password', async (req, res) => {
       email: user.email,
       full_name: user.full_name,
       role: user.role,
-      password_changed: true
+      password_changed: true,
     };
-    
+
     // Hash new password
     const newPasswordHash = await hashPassword(newPassword);
 
     // Update password
-    await pool.query(
-      'UPDATE profiles SET password_hash = $1, updated_at = now() WHERE id = $2',
-      [newPasswordHash, decoded.userId]
-    );
-    
+    await pool.query('UPDATE profiles SET password_hash = $1, updated_at = now() WHERE id = $2', [
+      newPasswordHash,
+      decoded.userId,
+    ]);
+
     // Get new values for audit log (without password)
     const newValues = {
       id: user.id,
       email: user.email,
       full_name: user.full_name,
       role: user.role,
-      password_changed: true
+      password_changed: true,
     };
-    
+
     // Create audit log entry (password change - no actual password values)
     try {
       await pool.query(
@@ -224,8 +313,8 @@ router.post('/change-password', async (req, res) => {
           'update',
           decoded.userId,
           JSON.stringify(oldValues),
-          JSON.stringify(newValues)
-        ]
+          JSON.stringify(newValues),
+        ],
       );
     } catch (auditError) {
       console.error('Error creating audit log for password change:', auditError);
@@ -240,4 +329,3 @@ router.post('/change-password', async (req, res) => {
 });
 
 export default router;
-

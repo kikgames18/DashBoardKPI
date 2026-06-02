@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
-import { api } from '../lib/api';
+﻿import { useState, useEffect } from 'react';
+import { Upload, X } from 'lucide-react';
+import { api, Technician } from '../lib/api';
+import { useToastContext } from '../contexts/ToastContext';
 
 interface CreateOrderModalProps {
   isOpen: boolean;
@@ -8,117 +9,91 @@ interface CreateOrderModalProps {
   onSuccess: () => void;
 }
 
+const initialState = {
+  customer_id: '',
+  customer_name: '',
+  customer_phone: '',
+  device_type: 'computer',
+  device_brand: 'HP',
+  device_model: 'Pavilion',
+  issue_description: '',
+  status: 'pending',
+  priority: 'normal',
+  estimated_cost: '',
+  assigned_to: '',
+  due_date: '',
+  sla_hours: '',
+};
+
 export function CreateOrderModal({ isOpen, onClose, onSuccess }: CreateOrderModalProps) {
-  const [formData, setFormData] = useState({
-    customer_name: '',
-    customer_phone: '',
-    device_type: 'computer',
-    device_brand: '',
-    device_model: '',
-    issue_description: '',
-    priority: 'normal',
-    estimated_cost: '',
-    assigned_to: '',
-  });
-  const [technicians, setTechnicians] = useState<any[]>([]);
+  const { success, error: showError } = useToastContext();
+  const [formData, setFormData] = useState({ ...initialState });
+  const [file, setFile] = useState<File | null>(null);
+  const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (isOpen) {
-      loadTechnicians();
+      Promise.all([
+        api.getTechnicians().then((data) => setTechnicians(data || [])).catch(() => {}),
+      ]);
     }
   }, [isOpen]);
 
-  const loadTechnicians = async () => {
-    try {
-      const data = await api.getTechnicians();
-      setTechnicians(data || []);
-    } catch (error) {
-      console.error('Error loading technicians:', error);
-    }
-  };
-
-  const validateForm = (): boolean => {
+  const validateForm = () => {
     const errors: Record<string, string> = {};
-
-    // Валидация имени
-    if (!formData.customer_name.trim()) {
-      errors.customer_name = 'Имя клиента обязательно';
-    } else if (formData.customer_name.trim().length < 2) {
-      errors.customer_name = 'Имя должно содержать минимум 2 символа';
+    if (!formData.customer_name.trim()) errors.customer_name = 'Укажите имя клиента.';
+    if (!formData.customer_phone.trim()) errors.customer_phone = 'Укажите телефон клиента.';
+    if (!formData.issue_description.trim()) errors.issue_description = 'Опишите проблему.';
+    if (formData.estimated_cost && isNaN(Number(formData.estimated_cost))) {
+      errors.estimated_cost = 'Введите корректное число.';
     }
-
-    // Валидация телефона
-    const phoneRegex = /^[\d\s\-\+\(\)]+$/;
-    if (!formData.customer_phone.trim()) {
-      errors.customer_phone = 'Телефон обязателен';
-    } else if (!phoneRegex.test(formData.customer_phone)) {
-      errors.customer_phone = 'Некорректный формат телефона';
-    } else if (formData.customer_phone.replace(/\D/g, '').length < 10) {
-      errors.customer_phone = 'Телефон должен содержать минимум 10 цифр';
-    }
-
-    // Валидация описания
-    if (!formData.issue_description.trim()) {
-      errors.issue_description = 'Описание проблемы обязательно';
-    } else if (formData.issue_description.trim().length < 10) {
-      errors.issue_description = 'Описание должно содержать минимум 10 символов';
-    }
-
-    // Валидация стоимости
-    if (formData.estimated_cost) {
-      const cost = parseFloat(formData.estimated_cost);
-      if (isNaN(cost) || cost < 0) {
-        errors.estimated_cost = 'Стоимость должна быть положительным числом';
-      }
-    }
-
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
+  const getInputClassName = (field: string) =>
+    `ui-input mt-2 ${fieldErrors[field] ? 'border-rose-400 bg-rose-50 dark:bg-rose-950/20' : ''}`;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setFieldErrors({});
-
-    if (!validateForm()) {
-      return;
-    }
-
+    if (!validateForm()) return;
     setLoading(true);
 
     try {
-      await api.createOrder({
+      const order: any = await api.createOrder({
+        customer_id: formData.customer_id || undefined,
         customer_name: formData.customer_name.trim(),
         customer_phone: formData.customer_phone.trim(),
         device_type: formData.device_type,
-        device_brand: formData.device_brand?.trim() || undefined,
-        device_model: formData.device_model?.trim() || undefined,
+        device_brand: formData.device_brand.trim() || undefined,
+        device_model: formData.device_model.trim() || undefined,
         issue_description: formData.issue_description.trim(),
+        status: 'pending',
         priority: formData.priority,
-        estimated_cost: formData.estimated_cost ? parseFloat(formData.estimated_cost) : undefined,
+        estimated_cost: formData.estimated_cost ? Number(formData.estimated_cost) : undefined,
         assigned_to: formData.assigned_to || undefined,
+        due_date: formData.due_date || undefined,
+        sla_hours: formData.sla_hours ? Number(formData.sla_hours) : undefined,
       });
 
+      if (file && order?.id) {
+        try {
+          await api.uploadOrderAttachment(order.id, file);
+        } catch {
+          showError('Заказ создан, но не удалось загрузить файл.');
+        }
+      }
+
+      success('Заказ успешно создан.');
       onSuccess();
       onClose();
-      setFormData({
-        customer_name: '',
-        customer_phone: '',
-        device_type: 'computer',
-        device_brand: '',
-        device_model: '',
-        issue_description: '',
-        priority: 'normal',
-        estimated_cost: '',
-        assigned_to: '',
-      });
-      setFieldErrors({});
+      setFormData({ ...initialState });
+      setFile(null);
     } catch (error: any) {
-      setError(error.message || 'Ошибка при создании заказа');
+      showError(error.message || 'Не удалось создать заказ.');
     } finally {
       setLoading(false);
     }
@@ -127,228 +102,285 @@ export function CreateOrderModal({ isOpen, onClose, onSuccess }: CreateOrderModa
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold text-gray-900">Новый заказ</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[28px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] shadow-[var(--shadow-panel)]">
+        <div className="flex items-start justify-between gap-4 border-b border-[color:var(--border-soft)] px-6 py-5">
+          <div>
+            <p className="ui-label">Новый заказ</p>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+              Создание заказа на ремонт
+            </h2>
+            <p className="ui-helper mt-2">
+              Заполните клиента, устройство и параметры выполнения. Обязательные поля отмечены автоматически при проверке.
+            </p>
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-[14px] text-[color:var(--text-secondary)] transition hover:bg-[color:var(--bg-muted)] hover:text-[color:var(--text-primary)]"
           >
-            <X className="w-6 h-6" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
-              {error}
-            </div>
-          )}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
+          <div className="space-y-8 px-6 py-6">
+            <section className="space-y-4">
+              <div>
+                <p className="ui-label">Контактные данные</p>
+                <p className="ui-helper mt-2">
+                  Если выбрать клиента из CRM, его данные автоматически подставятся в заказ.
+                </p>
+              </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Имя клиента *
-              </label>
-              <input
-                type="text"
-                required
-                value={formData.customer_name}
-                onChange={(e) => {
-                  setFormData({ ...formData, customer_name: e.target.value });
-                  if (fieldErrors.customer_name) {
-                    setFieldErrors({ ...fieldErrors, customer_name: '' });
+              <div>
+                <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                  Имя клиента <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.customer_name}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, customer_name: e.target.value }))
                   }
-                }}
-                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
-                  fieldErrors.customer_name
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300'
-                }`}
-              />
-              {fieldErrors.customer_name && (
-                <p className="mt-1 text-sm text-red-600">{fieldErrors.customer_name}</p>
-              )}
-            </div>
+                  className={getInputClassName('customer_name')}
+                  placeholder="Иванов Иван"
+                />
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Телефон клиента *
-              </label>
-              <input
-                type="tel"
-                required
-                placeholder="+7 (999) 123-45-67"
-                value={formData.customer_phone}
-                onChange={(e) => {
-                  setFormData({ ...formData, customer_phone: e.target.value });
-                  if (fieldErrors.customer_phone) {
-                    setFieldErrors({ ...fieldErrors, customer_phone: '' });
+              <div>
+                <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                  Телефон клиента <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.customer_phone}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, customer_phone: e.target.value }))
                   }
-                }}
-                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
-                  fieldErrors.customer_phone
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300'
-                }`}
-              />
-              {fieldErrors.customer_phone && (
-                <p className="mt-1 text-sm text-red-600">{fieldErrors.customer_phone}</p>
-              )}
-            </div>
-          </div>
+                  className={getInputClassName('customer_phone')}
+                  placeholder="+7 (999) 111-22-33"
+                />
+              </div>
+            </section>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Тип устройства *
-              </label>
-              <select
-                required
-                value={formData.device_type}
-                onChange={(e) => setFormData({ ...formData, device_type: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="computer">Компьютер</option>
-                <option value="laptop">Ноутбук</option>
-                <option value="household_appliance">Бытовая техника</option>
-                <option value="phone">Телефон</option>
-                <option value="other">Прочее</option>
-              </select>
-            </div>
+            <section className="space-y-4">
+              <div>
+                <p className="ui-label">Устройство</p>
+                <p className="ui-helper mt-2">Описание техники и неисправности</p>
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Бренд
-              </label>
-              <input
-                type="text"
-                value={formData.device_brand}
-                onChange={(e) => setFormData({ ...formData, device_brand: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Модель
-              </label>
-              <input
-                type="text"
-                value={formData.device_model}
-                onChange={(e) => setFormData({ ...formData, device_model: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Описание проблемы *
-            </label>
-            <textarea
-              required
-              rows={3}
-              value={formData.issue_description}
-              onChange={(e) => {
-                setFormData({ ...formData, issue_description: e.target.value });
-                if (fieldErrors.issue_description) {
-                  setFieldErrors({ ...fieldErrors, issue_description: '' });
-                }
-              }}
-              className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
-                fieldErrors.issue_description
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-gray-300'
-              }`}
-            />
-            {fieldErrors.issue_description && (
-              <p className="mt-1 text-sm text-red-600">{fieldErrors.issue_description}</p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Приоритет
-              </label>
-              <select
-                value={formData.priority}
-                onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="low">Низкий</option>
-                <option value="normal">Обычный</option>
-                <option value="high">Высокий</option>
-                <option value="urgent">Срочный</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Предварительная стоимость (₽)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={formData.estimated_cost}
-                onChange={(e) => {
-                  setFormData({ ...formData, estimated_cost: e.target.value });
-                  if (fieldErrors.estimated_cost) {
-                    setFieldErrors({ ...fieldErrors, estimated_cost: '' });
+              <div>
+                <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                  Тип устройства
+                </label>
+                <select
+                  value={formData.device_type}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, device_type: e.target.value }))
                   }
-                }}
-                className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${
-                  fieldErrors.estimated_cost
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300'
-                }`}
-              />
-              {fieldErrors.estimated_cost && (
-                <p className="mt-1 text-sm text-red-600">{fieldErrors.estimated_cost}</p>
-              )}
-            </div>
+                  className="ui-input mt-2"
+                >
+                  <option value="computer">Компьютер</option>
+                  <option value="laptop">Ноутбук</option>
+                  <option value="printer">Принтер</option>
+                  <option value="scanner">Сканер</option>
+                  <option value="other">Прочее</option>
+                </select>
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Назначить техника
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    Бренд
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.device_brand}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, device_brand: e.target.value }))
+                    }
+                    className="ui-input mt-2"
+                    placeholder="HP"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    Модель
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.device_model}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, device_model: e.target.value }))
+                    }
+                    className="ui-input mt-2"
+                    placeholder="Pavilion"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                  Описание проблемы <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={formData.issue_description}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, issue_description: e.target.value }))
+                  }
+                  className={getInputClassName('issue_description')}
+                  rows={3}
+                  placeholder="Перегревается процессор, требуется замена термопасты"
+                />
+              </div>
+            </section>
+
+            <section className="space-y-4">
+              <div>
+                <p className="ui-label">Рабочие параметры</p>
+                <p className="ui-helper mt-2">
+                  Статус, сроки и стоимость
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    Приоритет
+                  </label>
+                  <select
+                    value={formData.priority}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, priority: e.target.value }))
+                    }
+                    className="ui-input mt-2"
+                  >
+                    <option value="low">Низкий</option>
+                    <option value="normal">Обычный</option>
+                    <option value="high">Высокий</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    Предварительная стоимость
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.estimated_cost}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, estimated_cost: e.target.value }))
+                    }
+                    className={getInputClassName('estimated_cost')}
+                    placeholder="2790"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                  Назначить техника
+                </label>
+                <select
+                  value={formData.assigned_to}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, assigned_to: e.target.value }))
+                  }
+                  className="ui-input mt-2"
+                >
+                  <option value="">Не назначен</option>
+                  {technicians.map((tech) => (
+                    <option key={tech.id} value={tech.id}>
+                      {tech.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    Плановая дата
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.due_date}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, due_date: e.target.value }))
+                    }
+                    className="ui-input mt-2"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-[color:var(--text-primary)]">
+                    SLA, часы
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.sla_hours}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, sla_hours: e.target.value }))
+                    }
+                    className="ui-input mt-2"
+                    placeholder="72"
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="space-y-4">
+              <p className="ui-label">Вложения по заказу</p>
+              <label className="flex cursor-pointer flex-col items-center justify-center rounded-[18px] border-2 border-dashed border-[color:var(--border-soft)] bg-[color:var(--bg-muted)] px-4 py-6 text-center transition hover:bg-[color:var(--bg-elevated)]">
+                <Upload className="mb-3 h-8 w-8 text-[color:var(--text-muted)]" />
+                <span className="text-sm font-medium text-[color:var(--text-primary)]">
+                  {file ? file.name : 'Нажмите для загрузки файла'}
+                </span>
+                <span className="mt-1 text-xs text-[color:var(--text-secondary)]">
+                  Изображения, PDF, DOC, DOCX, TXT до 10 МБ
+                </span>
+                <input
+                  type="file"
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  accept="image/*,.pdf,.doc,.docx,.txt"
+                  className="hidden"
+                />
               </label>
-              <select
-                value={formData.assigned_to}
-                onChange={(e) => setFormData({ ...formData, assigned_to: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="">Не назначен</option>
-                {technicians.map((tech) => (
-                  <option key={tech.id} value={tech.id}>
-                    {tech.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex gap-3 pt-4">
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 bg-blue-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {loading ? 'Создание...' : 'Создать заказ'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border border-gray-300 rounded-lg font-medium hover:bg-gray-50 transition-colors"
-            >
-              Отмена
-            </button>
+              {file && (
+                <p className="text-sm text-[color:var(--text-secondary)]">
+                  Выбран файл: <span className="font-medium text-[color:var(--text-primary)]">{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFile(null)}
+                    className="ml-2 text-rose-500 hover:text-rose-700"
+                  >
+                    (удалить)
+                  </button>
+                </p>
+              )}
+            </section>
           </div>
         </form>
+
+        <div className="flex flex-col-reverse gap-3 border-t border-[color:var(--border-soft)] px-6 py-4 md:flex-row md:justify-end">
+          <button
+            type="button"
+            onClick={() => { setFormData({ ...initialState }); setFile(null); onClose(); }}
+            className="inline-flex items-center justify-center rounded-[14px] border border-[color:var(--border-soft)] px-5 py-2.5 text-sm font-medium text-[color:var(--text-secondary)] transition hover:bg-[color:var(--bg-muted)] hover:text-[color:var(--text-primary)]"
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            disabled={loading}
+            onClick={handleSubmit}
+            className="inline-flex items-center justify-center rounded-[14px] bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading ? 'Создание...' : 'Создать заказ'}
+          </button>
+        </div>
       </div>
     </div>
   );
 }
-

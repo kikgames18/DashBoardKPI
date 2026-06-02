@@ -1,459 +1,581 @@
-import { useState } from 'react';
-import { Book, Phone, Mail, User, Info, FileText, BarChart3, ClipboardList, Users, History, Search, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
+﻿import { useMemo, useState } from 'react';
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  FileWarning,
+  GraduationCap,
+  HelpCircle,
+  Mail,
+  Phone,
+  Search,
+  ShieldQuestion,
+  UserRound,
+} from 'lucide-react';
+import { GlassCard } from '../components/GlassCard';
 
-interface FAQItem {
+type HelpTab = 'start' | 'guides' | 'terms' | 'faq' | 'issues' | 'contacts';
+
+interface FaqItem {
   question: string;
   answer: string;
 }
 
+interface TermItem {
+  term: string;
+  description: string;
+}
+
+interface IssueItem {
+  problem: string;
+  reason: string;
+  solution: string;
+}
+
+const quickStart = [
+  'Создайте сотрудника, если в системе ещё нет исполнителей.',
+  'Добавьте клиента в CRM или создайте заказ сразу с данными клиента.',
+  'Оформите новый заказ и укажите устройство, проблему, приоритет и срок.',
+  'При необходимости зарезервируйте запчасть на складе под конкретный заказ.',
+  'Назначьте техника и переведите заказ в работу.',
+  'После завершения ремонта обновите статус и проверьте аналитику.',
+];
+
+const guides = [
+  {
+    title: 'Как принять новый заказ',
+    steps: [
+      'Откройте раздел «Заказы».',
+      'Нажмите «Новый заказ».',
+      'Заполните клиента, устройство, описание проблемы и приоритет.',
+      'При необходимости укажите SLA или плановую дату завершения.',
+      'Сохраните заказ и проверьте, что он появился в общем списке.',
+    ],
+  },
+  {
+    title: 'Как назначить техника',
+    steps: [
+      'Откройте нужный заказ.',
+      'Выберите сотрудника в поле назначения.',
+      'Укажите актуальный статус и срок выполнения.',
+      'Сохраните изменения и проверьте, что заказ появился у техника.',
+    ],
+  },
+  {
+    title: 'Как зарезервировать запчасть',
+    steps: [
+      'Перейдите в раздел «Склад и запчасти».',
+      'Найдите нужную позицию в таблице.',
+      'Нажмите кнопку резерва в колонке действий.',
+      'Выберите заказ и количество.',
+      'После сохранения проверьте блок резервов по заказам.',
+    ],
+  },
+  {
+    title: 'Как закрыть заказ',
+    steps: [
+      'Откройте заказ на редактирование.',
+      'Проверьте, что все работы и списания завершены.',
+      'Укажите финальную стоимость, если она отличается от предварительной.',
+      'Переведите заказ в статус «Завершено».',
+      'При необходимости запросите отзыв клиента.',
+    ],
+  },
+  {
+    title: 'Как подключить Google Sheets',
+    steps: [
+      'Создайте интеграцию типа «Google Sheets» в разделе «Интеграции и API».',
+      'Настройте сопоставление полей в JSON-конфиге.',
+      'Сохраните интеграцию — в таблице появится URL вебхука (скопируйте его).',
+      'Откройте Google Sheets → Расширения → Apps Script.',
+      'Вставьте код из инструкции и настройте триггер «При изменении».',
+      'При добавлении новой строки в таблицу заказ будет создан автоматически.',
+    ],
+  },
+];
+
+const terms: TermItem[] = [
+  {
+    term: 'SLA',
+    description:
+      'Согласованный срок выполнения заказа. Используется для контроля дедлайнов и выявления риска просрочки.',
+  },
+  {
+    term: 'Заказ под риском',
+    description:
+      'Заказ ещё не просрочен, но уже близок к нарушению SLA. Его стоит обработать в первую очередь.',
+  },
+  {
+    term: 'Просроченный заказ',
+    description: 'Заказ, по которому срок SLA уже нарушен.',
+  },
+  {
+    term: 'Приоритет',
+    description:
+      'Важность заказа: низкий, обычный, высокий или срочный. Влияет на порядок обработки.',
+  },
+  {
+    term: 'Статус заказа',
+    description: 'Текущее состояние заказа: ожидает, в работе, завершено или отменено.',
+  },
+  {
+    term: 'Этап ремонта',
+    description:
+      'Более детальный шаг жизненного цикла заказа: диагностика, ремонт, тестирование и т.д.',
+  },
+  {
+    term: 'Резерв',
+    description:
+      'Запчасть временно закреплена за конкретным заказом и недоступна для других заказов.',
+  },
+  {
+    term: 'Списание',
+    description: 'Фиксация использования запчасти или её выбытия со склада.',
+  },
+  {
+    term: 'CRM клиента',
+    description: 'Карточка клиента с историей обращений, заказами, выручкой и заметками.',
+  },
+  {
+    term: 'Выручка',
+    description: 'Сумма денег по завершённым заказам за выбранный период.',
+  },
+  {
+    term: 'План-факт',
+    description:
+      'Сравнение плановых и фактических показателей, например выручки или количества заказов.',
+  },
+  {
+    term: 'KPI',
+    description: 'Ключевые показатели эффективности: заказы, сроки, выручка и скорость выполнения.',
+  },
+  {
+    term: 'Низкий остаток',
+    description: 'Складская позиция, у которой доступное количество ниже минимального уровня.',
+  },
+  {
+    term: 'Шаблон уведомления',
+    description:
+      'Заранее подготовленный текст сообщения клиенту или сотруднику для типовых событий.',
+  },
+  {
+    term: 'Архивирование',
+    description: 'Скрытие записи из активной работы без полного удаления из истории системы.',
+  },
+  {
+    term: 'Средний рейтинг',
+    description: 'Средняя оценка техника по отзывам клиентов за выбранный период.',
+  },
+  {
+    term: 'Финальная стоимость',
+    description:
+      'Фактическая стоимость работ после завершения заказа, которая попадает в аналитику.',
+  },
+  {
+    term: 'Интеграция',
+    description:
+      'Канал обмена данными с внешней системой: Webhook (HTTP-вызов на внешний URL), Google Sheets (автосоздание заказов из таблицы) или 1С.',
+  },
+  {
+    term: 'Вебхук (Webhook)',
+    description:
+      'Автоматический HTTP-запрос к внешнему сервису при наступлении события (создание или обновление заказа).',
+  },
+  {
+    term: 'Граница нормы',
+    description:
+      'Настраиваемый порог KPI: при его пересечении статус показателя меняется на «Риск». Для прямых метрик (выручка) — ниже % от плана, для обратных (время выполнения) — выше % от плана.',
+  },
+  {
+    term: 'Граница риска',
+    description:
+      'Настраиваемый порог KPI: при его пересечении статус показателя меняется на «Критично». Более строгий порог, чем граница нормы.',
+  },
+  {
+    term: 'Обратный показатель',
+    description:
+      'KPI, где меньшее значение — лучше. Например, среднее время выполнения заказа: чем быстрее, тем лучше. Для таких метрик пороги работают вверх от плана.',
+  },
+];
+
+const faq: FaqItem[] = [
+  {
+    question: 'Как создать новый заказ?',
+    answer:
+      'Перейдите в раздел «Заказы», нажмите «Новый заказ», заполните обязательные поля и сохраните запись.',
+  },
+  {
+    question: 'Почему я не вижу сотрудника в списке назначения?',
+    answer:
+      'Проверьте, что сотрудник создан и находится в активном статусе. Неактивные сотрудники обычно не участвуют в новых назначениях.',
+  },
+  {
+    question: 'Как понять, что заказ скоро нарушит SLA?',
+    answer:
+      'На дашборде и в списке заказов такие записи помечаются как «Под риском». Это сигнал, что заказ нужно ускорить.',
+  },
+  {
+    question: 'Можно ли удалить клиента или запчасть совсем?',
+    answer:
+      'Для рабочих данных лучше избегать жёсткого удаления. Если запись больше не нужна, её лучше скрыть из активной работы или отвязать от новых операций.',
+  },
+  {
+    question: 'Что делать, если запчасти не хватает для резерва?',
+    answer:
+      'Проверьте доступное количество на складе. Если остатка недостаточно, сначала оформите приход или уменьшите количество в резерве.',
+  },
+  {
+    question: 'Где смотреть историю изменений?',
+    answer:
+      'Для этого есть раздел «История изменений», где видно кто, что и когда изменял в системе.',
+  },
+  {
+    question: 'Почему период в аналитике влияет на размеры графиков?',
+    answer:
+      'Для длинных периодов система агрегирует данные крупнее. Это помогает не перегружать экран слишком длинными списками и графиками.',
+  },
+  {
+    question: 'Как настроить автоматическое создание заказов из Google Sheets?',
+    answer:
+      'В разделе «Интеграции и API» создайте интеграцию типа Google Sheets. Настройте field_mapping — какие колонки таблицы в какие поля заказа маппятся. После сохранения скопируйте URL вебхука, откройте Google Sheets → Расширения → Apps Script, вставьте код отправки POST на этот URL и настройте триггер «При изменении».',
+  },
+];
+
+const issues: IssueItem[] = [
+  {
+    problem: 'HTTP error 401',
+    reason: 'Истёк токен авторизации или пользователь не вошёл в систему.',
+    solution: 'Перезайдите в систему и повторите действие.',
+  },
+  {
+    problem: 'HTTP error 404',
+    reason: 'Нужный маршрут ещё не существует на backend или сервер не был перезапущен.',
+    solution:
+      'Проверьте, что backend запущен на актуальном коде и нужный endpoint действительно существует.',
+  },
+  {
+    problem: 'HTTP error 500',
+    reason: 'Внутренняя ошибка сервера или проблема с базой данных.',
+    solution:
+      'Проверьте backend-лог и health-check базы. Если ошибка повторяется, передайте лог разработчику.',
+  },
+  {
+    problem: 'Не создаётся заказ',
+    reason:
+      'Не заполнены обязательные поля: клиент, телефон, тип устройства или описание проблемы.',
+    solution: 'Проверьте форму и заполните все обязательные поля.',
+  },
+  {
+    problem: 'Белый экран',
+    reason: 'Ошибка рендера на фронтенде или сломанный компонент после правки.',
+    solution:
+      'Обновите страницу через Ctrl+F5. Если проблема осталась, проверьте консоль браузера и передайте текст ошибки разработчику.',
+  },
+  {
+    problem: 'Текст отображается нечитаемо',
+    reason: 'Проблема с кодировкой файла после правок.',
+    solution: 'Файл нужно пересохранить в UTF-8 и проверить тексты интерфейса.',
+  },
+  {
+    problem: 'Резерв не создаётся',
+    reason: 'Недостаточно доступного остатка или выбран неактивный заказ.',
+    solution: 'Проверьте количество на складе и выберите активный заказ.',
+  },
+  {
+    problem: 'Не удаётся сохранить клиента',
+    reason: 'Некорректный телефон, пустое имя или ошибка сети.',
+    solution: 'Проверьте обязательные поля и повторите сохранение.',
+  },
+];
+
 export function HelpPage() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [expandedFAQ, setExpandedFAQ] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<HelpTab>('start');
+  const [search, setSearch] = useState('');
+  const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
 
-  const faqItems: FAQItem[] = [
-    {
-      question: 'Как создать новый заказ?',
-      answer: 'Перейдите на страницу "Заказы" и нажмите кнопку "+ Новый заказ". Заполните все обязательные поля (отмечены звездочкой) и нажмите "Создать заказ".'
-    },
-    {
-      question: 'Как изменить статус заказа?',
-      answer: 'Откройте заказ для редактирования, выберите новый статус в выпадающем списке "Статус" и сохраните изменения.'
-    },
-    {
-      question: 'Как назначить техника на заказ?',
-      answer: 'При создании или редактировании заказа выберите техника в поле "Назначить техника". Техник получит уведомление о назначении.'
-    },
-    {
-      question: 'Как экспортировать данные?',
-      answer: 'На странице "Заказы" используйте кнопки "Экспорт CSV" или "Экспорт PDF" для выгрузки данных в нужном формате.'
-    },
-    {
-      question: 'Как изменить пароль?',
-      answer: 'Перейдите в "Профиль", введите текущий пароль и новый пароль, затем нажмите "Изменить пароль".'
-    },
-    {
-      question: 'Как посмотреть историю изменений?',
-      answer: 'Перейдите в раздел "История изменений" (доступен только администраторам). Вы можете фильтровать записи по типу сущности и ID.'
-    },
-    {
-      question: 'Как прикрепить файл к заказу?',
-      answer: 'При редактировании заказа внизу формы есть раздел "Прикрепленные файлы". Нажмите "Выбрать файл" и загрузите нужный документ.'
-    },
-    {
-      question: 'Что делать, если забыл пароль?',
-      answer: 'Обратитесь к администратору системы или к разработчику по контактным данным, указанным в справочном разделе.'
-    }
+  const tabs = [
+    { id: 'start' as const, label: 'Быстрый старт', icon: GraduationCap },
+    { id: 'guides' as const, label: 'Сценарии', icon: BookOpen },
+    { id: 'terms' as const, label: 'Термины', icon: HelpCircle },
+    { id: 'faq' as const, label: 'FAQ', icon: ShieldQuestion },
+    { id: 'issues' as const, label: 'Ошибки и решения', icon: FileWarning },
+    { id: 'contacts' as const, label: 'Контакты', icon: UserRound },
   ];
 
-  const guideSections = [
-    {
-      id: 'kpi',
-      title: 'Панель KPI',
-      icon: BarChart3,
-      content: `На странице "Панель KPI" отображаются ключевые показатели эффективности работы сервиса.
+  const query = search.trim().toLowerCase();
 
-**Основные метрики:**
-• Всего заказов - общее количество заказов за выбранный период
-• Завершено - количество успешно завершенных заказов
-• Выручка - общая сумма выручки за период
-• Среднее время выполнения - среднее время от получения до завершения заказа
-• В работе - количество заказов, находящихся в процессе выполнения
-• Отменено - количество отмененных заказов
+  const filteredTerms = useMemo(
+    () =>
+      terms.filter((item) =>
+        !query ? true : `${item.term} ${item.description}`.toLowerCase().includes(query),
+      ),
+    [query],
+  );
 
-**Фильтры по периоду:**
-Вы можете выбрать период отображения данных:
-• 7 дней - данные за последнюю неделю
-• 30 дней - данные за последний месяц
-• 90 дней - данные за последний квартал
-• Год - данные за последний год
+  const filteredFaq = useMemo(
+    () =>
+      faq.filter((item) =>
+        !query ? true : `${item.question} ${item.answer}`.toLowerCase().includes(query),
+      ),
+    [query],
+  );
 
-**Графики и диаграммы:**
-• Динамика заказов - график изменения количества заказов по дням
-• Динамика выручки - график изменения выручки по дням
-• Статус заказов - распределение заказов по статусам
-• Приоритеты заказов - распределение по уровням приоритета
-• Типы устройств - распределение заказов по типам устройств
-• Выручка по типам устройств - анализ доходности по категориям
+  const filteredIssues = useMemo(
+    () =>
+      issues.filter((item) =>
+        !query
+          ? true
+          : `${item.problem} ${item.reason} ${item.solution}`.toLowerCase().includes(query),
+      ),
+    [query],
+  );
 
-**Дополнительная аналитика:**
-• Статистика по техникам - эффективность работы каждого сотрудника
-• Топ-5 самых частых проблем - наиболее распространенные неисправности`
-    },
-    {
-      id: 'orders',
-      title: 'Заказы',
-      icon: ClipboardList,
-      content: `Страница "Заказы" позволяет управлять всеми заказами на ремонт.
-
-**Просмотр заказов:**
-• Список всех заказов с подробной информацией
-• Отображение: номер заказа, клиент, устройство, статус, приоритет, техник
-• Сортировка по дате получения (новые сверху)
-• Пагинация для удобной навигации по большому количеству заказов
-
-**Создание заказа:**
-1. Нажмите кнопку "+ Новый заказ"
-2. Заполните обязательные поля (отмечены звездочкой):
-   - Имя клиента
-   - Телефон клиента
-   - Тип устройства
-   - Описание проблемы
-3. Укажите дополнительные данные (опционально):
-   - Бренд и модель устройства
-   - Приоритет заказа
-   - Предварительную стоимость
-   - Назначьте техника
-4. Нажмите "Создать заказ"
-
-**Редактирование заказа:**
-1. Найдите нужный заказ в списке
-2. Нажмите кнопку редактирования (иконка карандаша)
-3. Измените необходимые поля
-4. При изменении статуса на "Завершено" можно указать финальную стоимость
-5. Сохраните изменения
-
-**Удаление заказа:**
-• Доступно только администраторам
-• Нажмите кнопку удаления (иконка корзины)
-• Подтвердите удаление
-
-**Фильтрация и поиск:**
-• Поиск по номеру заказа, имени клиента или телефону
-• Фильтр по дате: сегодня, неделя, месяц, все даты
-• Фильтр по статусу: все, ожидает, в работе, завершено, отменено
-
-**Экспорт данных:**
-• Экспорт CSV - для работы в Excel
-• Экспорт PDF - для печати и архива
-
-**Прикрепление файлов:**
-• При редактировании заказа можно прикрепить файлы
-• Поддерживаются изображения, документы и другие файлы
-• Файлы можно просматривать и удалять`
-    },
-    {
-      id: 'technicians',
-      title: 'Сотрудники',
-      icon: Users,
-      content: `Страница "Сотрудники" предназначена для управления персоналом (доступна только администраторам).
-
-**Просмотр сотрудников:**
-• Список всех зарегистрированных техников
-• Отображение: ФИО, специализация, дата найма, статус активности
-• Пагинация для удобной навигации
-
-**Добавление сотрудника:**
-1. Нажмите кнопку "+ Новый сотрудник"
-2. Заполните обязательные поля:
-   - Полное имя (ФИО)
-   - Специализация (компьютеры, бытовая техника, мобильные устройства, универсал)
-   - Дата найма (по умолчанию - текущая дата)
-3. Установите статус активности (активен/неактивен)
-4. Нажмите "Создать сотрудника"
-
-**Редактирование сотрудника:**
-1. Найдите сотрудника в списке
-2. Нажмите кнопку редактирования
-3. Измените необходимые данные
-4. Сохраните изменения
-
-**Удаление сотрудника:**
-• Нажмите кнопку удаления
-• Подтвердите удаление
-• Внимание: при удалении сотрудника, назначенного на заказы, заказы останутся, но техник будет не назначен
-
-**Назначение на заказы:**
-• При создании или редактировании заказа выберите техника из списка
-• Техник получит уведомление о новом назначении
-• Можно изменить назначенного техника в любой момент`
-    },
-    {
-      id: 'history',
-      title: 'История изменений',
-      icon: History,
-      content: `Страница "История изменений" содержит полный лог всех действий в системе (доступна только администраторам).
-
-**Что отслеживается:**
-• Все изменения в заказах (создание, редактирование, удаление)
-• Все изменения в сотрудниках (создание, редактирование, удаление)
-• Изменения в профилях пользователей (имя, email, смена пароля)
-
-**Информация о записи:**
-• Дата и время изменения
-• Тип сущности (заказ, сотрудник, профиль)
-• Действие (создание, обновление, удаление)
-• Кто внес изменения (имя пользователя)
-• Детальные изменения (что именно изменилось)
-• Дополнительная информация о сущности
-
-**Фильтрация:**
-• По типу сущности: все типы, заказы, сотрудники, профили
-• По ID сущности: введите ID для поиска конкретной записи
-
-**Формат отображения изменений:**
-• Статус: Ожидает → Завершено
-• Приоритет: Низкий → Высокий
-• Описание проблемы: старое описание → новое описание
-• Техник: Был техник [имя] → стал [имя]
-• Полное имя: старое имя → новое имя
-• Смена пароля: отображается как "Смена пароля" (без указания паролей)
-
-**Использование:**
-История изменений помогает отслеживать все действия в системе, что важно для:
-• Аудита и контроля
-• Восстановления информации
-• Анализа работы сотрудников`
-    },
-    {
-      id: 'profile',
-      title: 'Профиль',
-      icon: Info,
-      content: `Страница "Профиль" позволяет управлять личными данными и настройками аккаунта.
-
-**Просмотр информации:**
-• Email (нельзя изменить)
-• Полное имя
-• Роль (Администратор или Пользователь)
-
-**Изменение имени:**
-1. Введите новое полное имя в поле "Полное имя"
-2. Нажмите "Сохранить изменения"
-3. Изменения сохранятся и отобразятся в системе
-
-**Изменение email:**
-1. Введите новый email в поле "Email"
-2. Нажмите "Сохранить изменения"
-3. Новый email будет использоваться для входа в систему
-
-**Смена пароля:**
-1. Введите текущий пароль
-2. Введите новый пароль (минимум 6 символов)
-3. Подтвердите новый пароль
-4. Нажмите "Изменить пароль"
-5. После смены пароля используйте новый пароль для входа
-
-**Безопасность:**
-• Пароль хранится в зашифрованном виде
-• История смены пароля не содержит самих паролей
-• При утере пароля обратитесь к администратору
-
-**Уведомления:**
-• В профиле отображаются уведомления о важных событиях
-• Можно отметить уведомления как прочитанные`
-    }
-  ];
-
-  const filteredSections = guideSections.filter(section => {
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      section.title.toLowerCase().includes(query) ||
-      section.content.toLowerCase().includes(query)
-    );
-  });
-
-  const filteredFAQ = faqItems.filter(item => {
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      item.question.toLowerCase().includes(query) ||
-      item.answer.toLowerCase().includes(query)
-    );
-  });
   return (
-    <div className="p-4 md:p-6 h-[80vh] flex flex-col">
-      <div className="mb-4">
-        <div className="flex items-center gap-3 mb-2">
-          <Book className="w-5 h-5 text-gray-600 dark:text-gray-400" />
-          <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-white">Справочный раздел</h1>
-        </div>
-        <p className="text-sm text-gray-600 dark:text-gray-400">Руководство по использованию системы и контактная информация</p>
-      </div>
+    <div className="space-y-8 p-6">
+      <section>
+        <h1 className="ui-page-title">Справочный раздел</h1>
+        <p className="ui-page-subtitle">
+          Как пользоваться системой, что означают ключевые термины и что делать при частых ошибках.
+        </p>
+      </section>
 
-      {/* Поиск */}
-      <div className="mb-4">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Поиск по руководству и FAQ..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-          />
-        </div>
-      </div>
+      <GlassCard className="p-6 lg:p-8">
+        <p className="ui-label">Центр помощи</p>
+        <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+          Быстрые подсказки, термины и решения в одном месте
+        </h2>
+        <p className="ui-helper mt-3 max-w-3xl">
+          Раздел собран так, чтобы по нему можно было быстро сориентироваться в заказах, складе, CRM
+          и аналитике без лишнего поиска по системе.
+        </p>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-1 overflow-hidden">
-        {/* Руководство по использованию */}
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 overflow-y-auto">
-          <div className="flex items-center gap-2 mb-4">
-            <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Руководство по использованию</h2>
+        <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-3">
+            <p className="ui-label">Блоков</p>
+            <p className="mt-2 text-xl font-semibold text-[color:var(--text-primary)]">6</p>
           </div>
-
-          {filteredSections.length === 0 ? (
-            <div className="text-center py-8 text-gray-500 dark:text-gray-400 text-sm">
-              Ничего не найдено по запросу "{searchQuery}"
-            </div>
-          ) : (
-            <div className="space-y-4 text-sm">
-              {filteredSections.map((section) => {
-                const Icon = section.icon;
-                // Разбиваем контент на абзацы и форматируем
-                const paragraphs = section.content.split('\n\n');
-                return (
-                  <section key={section.id} className="border-b border-gray-200 dark:border-gray-700 pb-4 last:border-b-0">
-                    <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-                      <Icon className="w-4 h-4 text-blue-500" />
-                      {section.title}
-                    </h3>
-                    <div className="space-y-2 text-xs text-gray-600 dark:text-gray-400">
-                      {paragraphs.map((paragraph, idx) => {
-                        // Обработка жирного текста (**текст**)
-                        const parts = paragraph.split(/(\*\*.*?\*\*)/g);
-                        return (
-                          <div key={idx} className="leading-relaxed">
-                            {parts.map((part, partIdx) => {
-                              if (part.startsWith('**') && part.endsWith('**')) {
-                                const boldText = part.slice(2, -2);
-                                return (
-                                  <strong key={partIdx} className="font-semibold text-gray-900 dark:text-white">
-                                    {boldText}
-                                  </strong>
-                                );
-                              }
-                              // Обработка маркированных списков
-                              if (part.trim().startsWith('•')) {
-                                return (
-                                  <div key={partIdx} className="ml-4 mb-1">
-                                    {part}
-                                  </div>
-                                );
-                              }
-                              return <span key={partIdx}>{part}</span>;
-                            })}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* FAQ и Контактная информация */}
-        <div className="flex flex-col gap-4 overflow-hidden">
-          {/* FAQ раздел */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 overflow-y-auto flex-1">
-            <div className="flex items-center gap-2 mb-4">
-              <HelpCircle className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Часто задаваемые вопросы (FAQ)</h2>
-            </div>
-
-            {filteredFAQ.length === 0 ? (
-              <div className="text-center py-8 text-gray-500 dark:text-gray-400 text-sm">
-                Ничего не найдено по запросу "{searchQuery}"
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {filteredFAQ.map((item, index) => (
-                  <div
-                    key={index}
-                    className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
-                  >
-                    <button
-                      onClick={() => setExpandedFAQ(expandedFAQ === index ? null : index)}
-                      className="w-full flex items-center justify-between p-3 text-left hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                    >
-                      <span className="text-sm font-medium text-gray-900 dark:text-white pr-4">
-                        {item.question}
-                      </span>
-                      {expandedFAQ === index ? (
-                        <ChevronUp className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                      )}
-                    </button>
-                    {expandedFAQ === index && (
-                      <div className="p-3 pt-0 text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50">
-                        {item.answer}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+          <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-3">
+            <p className="ui-label">Терминов</p>
+            <p className="mt-2 text-xl font-semibold text-[color:var(--text-primary)]">
+              {terms.length}
+            </p>
           </div>
-
-          {/* Контактная информация */}
-          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4">
-            <div className="flex items-center gap-2 mb-4">
-              <Phone className="w-5 h-5 text-green-600 dark:text-green-400" />
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Контактная информация</h2>
-            </div>
-
-            <div className="space-y-3">
-              <div className="p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center flex-shrink-0">
-                    <User className="w-5 h-5 text-white" />
-                  </div>
-                  <div className="flex-1">
-                    <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-2">Разработчик системы</h3>
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <User className="w-4 h-4 text-gray-400" />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">Максимов Герман Сергеевич</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Phone className="w-4 h-4 text-gray-400" />
-                        <a 
-                          href="tel:+79002015465" 
-                          className="text-sm text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          +7 (900) 201-54-65
-                        </a>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Mail className="w-4 h-4 text-gray-400" />
-                        <a 
-                          href="mailto:mr.ropap@yandex.ru" 
-                          className="text-sm text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          mr.ropap@yandex.ru
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
-                <h3 className="text-xs font-semibold text-blue-900 dark:text-blue-300 mb-1">Поддержка</h3>
-                <p className="text-xs text-blue-800 dark:text-blue-400">
-                  По всем вопросам, связанным с работой системы, обращайтесь к разработчику по указанным контактам.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Версия системы внизу */}
-      <div className="mt-4 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-semibold text-gray-900 dark:text-white mb-0.5">Версия системы</h3>
-            <p className="text-xs text-gray-600 dark:text-gray-400">
-              Версия: 1.0.0 | Система управления KPI для сервиса "Сервис всем"
+          <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-3">
+            <p className="ui-label">Решений</p>
+            <p className="mt-2 text-xl font-semibold text-[color:var(--text-primary)]">
+              {issues.length}
             </p>
           </div>
         </div>
+      </GlassCard>
+
+      <GlassCard className="p-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full lg:max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[color:var(--text-secondary)]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Поиск по справке"
+              className="ui-input pl-10"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={activeTab === tab.id ? 'ui-chip-active' : 'ui-chip'}
+                >
+                  <Icon className="h-4 w-4" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </GlassCard>
+
+      {activeTab === 'start' && (
+        <GlassCard className="p-6">
+          <h2 className="ui-section-title">Быстрый старт</h2>
+          <div className="mt-5 grid gap-3">
+            {quickStart.map((step, index) => (
+              <div
+                key={step}
+                className="flex gap-4 rounded-[18px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)] px-4 py-4"
+              >
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                  {index + 1}
+                </div>
+                <p className="text-sm text-[color:var(--text-primary)]">{step}</p>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+
+      {activeTab === 'guides' && (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {guides.map((guide) => (
+            <GlassCard key={guide.title} className="p-6">
+              <h2 className="ui-section-title">{guide.title}</h2>
+              <div className="mt-5 space-y-3">
+                {guide.steps.map((step, index) => (
+                  <div
+                    key={step}
+                    className="flex gap-3 rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-3"
+                  >
+                    <span className="text-sm font-semibold text-[color:var(--accent)]">
+                      {index + 1}.
+                    </span>
+                    <p className="text-sm text-[color:var(--text-primary)]">{step}</p>
+                  </div>
+                ))}
+              </div>
+            </GlassCard>
+          ))}
+        </div>
+      )}
+
+      {activeTab === 'terms' && (
+        <GlassCard className="p-6">
+          <h2 className="ui-section-title">Терминология</h2>
+          <div className="mt-5 grid gap-3">
+            {filteredTerms.map((item) => (
+              <div
+                key={item.term}
+                className="rounded-[18px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)] px-4 py-4"
+              >
+                <p className="font-medium text-[color:var(--text-primary)]">{item.term}</p>
+                <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+                  {item.description}
+                </p>
+              </div>
+            ))}
+            {filteredTerms.length === 0 && (
+              <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-6 text-sm text-[color:var(--text-secondary)]">
+                По вашему запросу терминов не найдено.
+              </div>
+            )}
+          </div>
+        </GlassCard>
+      )}
+
+      {activeTab === 'faq' && (
+        <GlassCard className="p-6">
+          <h2 className="ui-section-title">Частые вопросы</h2>
+          <div className="mt-5 space-y-3">
+            {filteredFaq.map((item, index) => {
+              const isOpen = expandedFaq === index;
+              return (
+                <div
+                  key={item.question}
+                  className="overflow-hidden rounded-[18px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedFaq(isOpen ? null : index)}
+                    className="flex w-full items-center justify-between gap-4 px-4 py-4 text-left"
+                  >
+                    <span className="font-medium text-[color:var(--text-primary)]">
+                      {item.question}
+                    </span>
+                    {isOpen ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-[color:var(--text-secondary)]" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[color:var(--text-secondary)]" />
+                    )}
+                  </button>
+
+                  {isOpen && (
+                    <div className="border-t border-[color:var(--border-soft)] px-4 py-4 text-sm text-[color:var(--text-secondary)]">
+                      {item.answer}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {filteredFaq.length === 0 && (
+              <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-6 text-sm text-[color:var(--text-secondary)]">
+                По вашему запросу вопросов не найдено.
+              </div>
+            )}
+          </div>
+        </GlassCard>
+      )}
+
+      {activeTab === 'issues' && (
+        <div className="grid gap-4">
+          {filteredIssues.map((item) => (
+            <GlassCard key={item.problem} className="p-6">
+              <h2 className="ui-section-title">{item.problem}</h2>
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-4">
+                  <p className="ui-label">Почему это происходит</p>
+                  <p className="mt-2 text-sm text-[color:var(--text-primary)]">{item.reason}</p>
+                </div>
+                <div className="rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-4">
+                  <p className="ui-label">Что сделать</p>
+                  <p className="mt-2 text-sm text-[color:var(--text-primary)]">{item.solution}</p>
+                </div>
+              </div>
+            </GlassCard>
+          ))}
+
+          {filteredIssues.length === 0 && (
+            <GlassCard className="p-6">
+              <p className="text-sm text-[color:var(--text-secondary)]">
+                По вашему запросу ошибок и решений не найдено.
+              </p>
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'contacts' && (
+        <GlassCard className="p-6">
+          <h2 className="ui-section-title">Контакты</h2>
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div className="rounded-[18px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)] px-4 py-4">
+              <p className="ui-label">Разработчик</p>
+              <p className="mt-2 text-lg font-semibold text-[color:var(--text-primary)]">
+                Максимов Герман
+              </p>
+              <div className="mt-4 space-y-3 text-sm text-[color:var(--text-secondary)]">
+                <div className="flex items-center gap-3">
+                  <Phone className="h-4 w-4" />
+                  <span>+7 (900) 201-54-65</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Mail className="h-4 w-4" />
+                  <span>mr.ropap@yandex.ru</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-[18px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)] px-4 py-4">
+              <p className="ui-label">Когда обращаться</p>
+              <ul className="mt-3 space-y-2 text-sm text-[color:var(--text-secondary)]">
+                <li>Если страница открывается с ошибкой или белым экраном.</li>
+                <li>Если backend отвечает 500 или 404 после обновления проекта.</li>
+                <li>Если текст в интерфейсе стал нечитаемым после правок.</li>
+                <li>Если нужны доработки логики, интерфейса или базы данных.</li>
+              </ul>
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+      <div className="flex justify-end">
+        <p className="text-xs text-[color:var(--text-muted)]">Версия 1.0.2, 2026 год</p>
       </div>
     </div>
   );
 }
-

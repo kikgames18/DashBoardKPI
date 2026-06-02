@@ -1,20 +1,16 @@
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
-import { History, User, FileText, Users } from 'lucide-react';
-
-interface AuditLogEntry {
-  id: string;
-  entity_type: string;
-  entity_id: string;
-  action: string;
-  changed_by: string | null;
-  changed_by_email: string | null;
-  changed_by_name: string | null;
-  old_values: any;
-  new_values: any;
-  changed_fields: string[] | null;
-  created_at: string;
-}
+import { AuditLogEntry, api } from '../lib/api';
+import {
+  History,
+  FileText,
+  Users,
+  UserRound,
+  MessageSquareText,
+  UserCog,
+  SearchX,
+} from 'lucide-react';
+import { GlassCard } from '../components/GlassCard';
+import { EnhancedButton } from '../components/EnhancedButton';
 
 export function AuditLogPage() {
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
@@ -36,379 +32,305 @@ export function AuditLogPage() {
     }
   };
 
-  const getEntityIcon = (type: string) => {
-    switch (type) {
-      case 'order':
-        return <FileText className="w-4 h-4" />;
-      case 'technician':
-        return <Users className="w-4 h-4" />;
-      default:
-        return <FileText className="w-4 h-4" />;
-    }
+  const ENTITY_CONFIG: Record<string, { label: string; icon: React.ElementType }> = {
+    order: { label: 'Заказ', icon: FileText },
+    technician: { label: 'Сотрудник', icon: Users },
+    profile: { label: 'Профиль', icon: UserCog },
+    customer: { label: 'Клиент', icon: UserRound },
+    feedback: { label: 'Отзыв', icon: MessageSquareText },
   };
 
-  const getEntityLabel = (type: string) => {
-    switch (type) {
-      case 'order':
-        return 'Заказ';
-      case 'technician':
-        return 'Сотрудник';
-      case 'profile':
-        return 'Профиль';
-      default:
-        return type;
-    }
+  const getEntityConfig = (type: string) =>
+    ENTITY_CONFIG[type] || { label: type, icon: FileText };
+
+  const ACTION_CONFIG: Record<string, { label: string; cls: string }> = {
+    create: {
+      label: 'Создание',
+      cls: 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300',
+    },
+    update: {
+      label: 'Обновление',
+      cls: 'bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300',
+    },
+    delete: {
+      label: 'Удаление',
+      cls: 'bg-rose-100 dark:bg-rose-900/20 text-rose-700 dark:text-rose-300',
+    },
   };
 
-  const getActionLabel = (action: string) => {
-    switch (action) {
-      case 'create':
-        return 'Создание';
-      case 'update':
-        return 'Обновление';
-      case 'delete':
-        return 'Удаление';
-      default:
-        return action;
-    }
-  };
-
-  const getActionColor = (action: string) => {
-    switch (action) {
-      case 'create':
-        return 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-300';
-      case 'update':
-        return 'bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300';
-      case 'delete':
-        return 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300';
-      default:
-        return 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-300';
-    }
-  };
-
-  const formatFieldValue = (value: any): string => {
+  const formatFieldValue = (value: unknown): string => {
     if (value === null || value === undefined) return '—';
     if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
     if (typeof value === 'object') return JSON.stringify(value);
     return String(value);
   };
 
-  const getStatusLabel = (status: string): string => {
-    const statusMap: Record<string, string> = {
-      pending: 'Ожидает',
-      in_progress: 'В работе',
-      completed: 'Завершено',
-      cancelled: 'Отменено',
-    };
-    return statusMap[status] || status;
+  const LABEL_MAPS: Record<string, Record<string, string>> = {
+    status: { pending: 'Ожидает', in_progress: 'В работе', completed: 'Завершено', cancelled: 'Отменено' },
+    priority: { low: 'Низкий', normal: 'Обычный', high: 'Высокий', urgent: 'Срочный' },
+    device_type: { computer: 'Компьютер', laptop: 'Ноутбук', printer: 'Принтер', scanner: 'Сканер', other: 'Прочее' },
+    specialization: { computer: 'Компьютеры', household: 'Бытовая техника', mobile: 'Мобильные', universal: 'Универсал' },
   };
 
-  const getPriorityLabel = (priority: string): string => {
-    const priorityMap: Record<string, string> = {
-      low: 'Низкий',
-      normal: 'Обычный',
-      high: 'Высокий',
-      urgent: 'Срочный',
-    };
-    return priorityMap[priority] || priority;
-  };
+  const mapLabel = (field: string, value: string) => LABEL_MAPS[field]?.[value] ?? value;
 
-  const getDeviceTypeLabel = (type: string): string => {
-    const typeMap: Record<string, string> = {
-      computer: 'Компьютер',
-      laptop: 'Ноутбук',
-      household_appliance: 'Бытовая техника',
-      phone: 'Телефон',
-      other: 'Прочее',
-    };
-    return typeMap[type] || type;
-  };
-
-  const getSpecializationLabel = (spec: string): string => {
-    const specMap: Record<string, string> = {
-      computer: 'Компьютеры',
-      household: 'Бытовая техника',
-      mobile: 'Мобильные устройства',
-      universal: 'Универсал',
-    };
-    return specMap[spec] || spec;
+  const FIELD_LABELS: Record<string, string> = {
+    status: 'Статус', priority: 'Приоритет', customer_name: 'Клиент',
+    device_type: 'Устройство', full_name: 'Полное имя', specialization: 'Специализация',
+    is_active: 'Активен', issue_description: 'Описание проблемы', assigned_to: 'Техник',
+    email: 'Email', phone: 'Телефон', rating: 'Оценка', comment: 'Комментарий',
   };
 
   const formatChanges = (log: AuditLogEntry): string => {
-    if (!log.old_values || !log.new_values || log.action === 'create') {
-      return '—';
-    }
+    const oldVals = log.old_values
+      ? (typeof log.old_values === 'string' ? JSON.parse(log.old_values) : log.old_values)
+      : {};
+    const newVals = log.new_values
+      ? (typeof log.new_values === 'string' ? JSON.parse(log.new_values) : log.new_values)
+      : {};
 
-    const oldVals = typeof log.old_values === 'string' ? JSON.parse(log.old_values) : log.old_values;
-    const newVals = typeof log.new_values === 'string' ? JSON.parse(log.new_values) : log.new_values;
+    if (log.action === 'create') {
+      const parts: string[] = [];
+      if (newVals.customer_name) parts.push(`Клиент: ${newVals.customer_name}`);
+      if (newVals.device_type) {
+        parts.push(`Устройство: ${mapLabel('device_type', newVals.device_type)}${newVals.device_brand ? ' ' + newVals.device_brand : ''}${newVals.device_model ? ' ' + newVals.device_model : ''}`);
+      }
+      if (newVals.full_name) parts.push(`ФИО: ${newVals.full_name}`);
+      if (newVals.rating !== undefined) parts.push(`Оценка: ${newVals.rating}`);
+      if (newVals.email) parts.push(`Email: ${newVals.email}`);
+      return parts.length > 0 ? parts.join(', ') : '—';
+    }
 
     const changes: string[] = [];
 
-    // Check for password change separately (for security, don't show password values)
     if (log.entity_type === 'profile' && (oldVals.password_changed || newVals.password_changed)) {
       changes.push('Смена пароля');
     }
 
-    // Check common fields (excluding hire_date - it's shown in Info column)
-    const fieldsToCheck = ['status', 'priority', 'customer_name', 'device_type', 'full_name', 'specialization', 'is_active', 'issue_description', 'assigned_to', 'email'];
-    
-    for (const field of fieldsToCheck) {
+    const checkFields = [
+      'status', 'priority', 'customer_name', 'device_type', 'full_name',
+      'specialization', 'is_active', 'issue_description', 'assigned_to',
+      'email', 'phone', 'rating', 'comment',
+    ];
+
+    for (const field of checkFields) {
       const oldVal = oldVals[field];
       const newVal = newVals[field];
-      
-      // For assigned_to, compare UUIDs but also check if technician_name changed
-      let hasChanged = false;
-      if (field === 'assigned_to') {
-        // Check if UUID changed
-        const oldUuid = oldVal ? String(oldVal) : null;
-        const newUuid = newVal ? String(newVal) : null;
-        hasChanged = oldUuid !== newUuid;
-        
-        // Also check if technician_name is different (for old records without names)
-        if (!hasChanged && oldVals.technician_name !== newVals.technician_name) {
-          hasChanged = true;
-        }
-      } else {
-        hasChanged = oldVal !== newVal && (oldVal !== null || newVal !== null);
-      }
-      
-      if (hasChanged) {
-        let oldLabel = formatFieldValue(oldVal);
-        let newLabel = formatFieldValue(newVal);
+      if (oldVal === newVal && (oldVal === null || oldVal === undefined)) continue;
+      if (oldVal === newVal) continue;
 
-        // Format specific fields
-        if (field === 'status') {
-          oldLabel = getStatusLabel(oldLabel);
-          newLabel = getStatusLabel(newLabel);
-        } else if (field === 'priority') {
-          oldLabel = getPriorityLabel(oldLabel);
-          newLabel = getPriorityLabel(newLabel);
-        } else if (field === 'device_type') {
-          oldLabel = getDeviceTypeLabel(oldLabel);
-          newLabel = getDeviceTypeLabel(newLabel);
-        } else if (field === 'specialization') {
-          oldLabel = getSpecializationLabel(oldLabel);
-          newLabel = getSpecializationLabel(newLabel);
-        } else if (field === 'is_active') {
-          oldLabel = oldVal ? 'Активен' : 'Неактивен';
-          newLabel = newVal ? 'Активен' : 'Неактивен';
-        } else if (field === 'assigned_to') {
-          // Use technician_name from the values (added on backend)
-          // If technician_name is not available, show "Не назначен"
-          if (oldVal) {
-            oldLabel = oldVals.technician_name || 'Не назначен';
-          } else {
-            oldLabel = 'Не назначен';
-          }
-          
-          if (newVal) {
-            newLabel = newVals.technician_name || 'Не назначен';
-          } else {
-            newLabel = 'Не назначен';
-          }
-        }
+      let oldLabel = formatFieldValue(oldVal);
+      let newLabel = formatFieldValue(newVal);
 
-        const fieldLabels: Record<string, string> = {
-          status: 'Статус',
-          priority: 'Приоритет',
-          customer_name: 'Клиент',
-          device_type: 'Устройство',
-          full_name: 'Полное имя',
-          specialization: 'Специализация',
-          is_active: 'Статус',
-          issue_description: 'Описание проблемы',
-          assigned_to: 'ФИО',
-          email: 'Email',
-        };
-
-        // Special formatting for assigned_to
-        if (field === 'assigned_to') {
-          // Always show change if UUIDs are different, even if names are the same or missing
-          const oldUuid = oldVal ? String(oldVal) : null;
-          const newUuid = newVal ? String(newVal) : null;
-          
-          if (oldUuid !== newUuid) {
-            // UUIDs are different, so there's a change
-            // Only show if at least one has a real name (not "Не назначен" for both)
-            if (oldLabel === 'Не назначен' && newLabel === 'Не назначен') {
-              // Both are "Не назначен" - this means old records without technician_name
-              // Don't show this as a change, skip it
-            } else if (oldLabel === 'Не назначен') {
-              changes.push(`Был техник не назначен → стал ${newLabel}`);
-            } else if (newLabel === 'Не назначен') {
-              changes.push(`Был техник ${oldLabel} → стал не назначен`);
-            } else if (oldLabel !== newLabel) {
-              // Both have names and they're different
-              changes.push(`Был техник ${oldLabel} → стал ${newLabel}`);
-            }
-            // If both have the same name, don't show (shouldn't happen if UUIDs differ, but just in case)
-          }
-          // If UUIDs are the same, no change - skip
+      if (field === 'status' || field === 'priority' || field === 'device_type' || field === 'specialization') {
+        oldLabel = mapLabel(field, oldLabel);
+        newLabel = mapLabel(field, newLabel);
+      } else if (field === 'is_active') {
+        oldLabel = oldVal ? 'Активен' : 'Неактивен';
+        newLabel = newVal ? 'Активен' : 'Неактивен';
+      } else if (field === 'assigned_to') {
+        if (oldVal) {
+          oldLabel = oldVals.technician_name || 'Назначен';
         } else {
-          changes.push(`${fieldLabels[field] || field}: ${oldLabel} → ${newLabel}`);
+          oldLabel = 'Не назначен';
         }
+        if (newVal) {
+          newLabel = newVals.technician_name || 'Назначен';
+        } else {
+          newLabel = 'Не назначен';
+        }
+        if (oldLabel === 'Не назначен' && newLabel === 'Назначен') {
+          changes.push(`Назначен техник: ${newVals.technician_name || ''}`);
+          continue;
+        }
+        if (oldLabel === 'Назначен' && newLabel === 'Не назначен') continue;
+        if (oldLabel === newLabel) continue;
+        changes.push(`Техник: ${oldLabel} → ${newLabel}`);
+        continue;
       }
+
+      changes.push(`${FIELD_LABELS[field] || field}: ${oldLabel} → ${newLabel}`);
     }
 
     return changes.length > 0 ? changes.join(', ') : '—';
   };
 
   const getEntityInfo = (log: AuditLogEntry): { label: string; value: string }[] => {
-    const info: { label: string; value: string }[] = [];
-    
-    try {
-      const values = log.new_values 
-        ? (typeof log.new_values === 'string' ? JSON.parse(log.new_values) : log.new_values)
-        : (log.old_values ? (typeof log.old_values === 'string' ? JSON.parse(log.old_values) : log.old_values) : {});
+    const values = (() => {
+      const src = log.new_values || log.old_values;
+      return src ? (typeof src === 'string' ? JSON.parse(src) : src) : {};
+    })();
 
-      if (log.entity_type === 'order') {
-        if (values.customer_name) {
-          info.push({ label: 'Клиент', value: values.customer_name });
-        }
-        if (values.device_type) {
-          const device = getDeviceTypeLabel(values.device_type);
-          const brand = values.device_brand ? ` ${values.device_brand}` : '';
-          const model = values.device_model ? ` ${values.device_model}` : '';
-          info.push({ label: 'Устройство', value: `${device}${brand}${model}`.trim() });
-        }
-      } else if (log.entity_type === 'technician') {
-        if (values.full_name) {
-          info.push({ label: 'ФИО', value: values.full_name });
-        }
-        if (values.hire_date) {
-          const hireDate = new Date(values.hire_date);
-          info.push({ label: 'Дата найма', value: hireDate.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }) });
-        }
+    if (log.entity_type === 'order') {
+      const info: { label: string; value: string }[] = [];
+      if (values.customer_name) info.push({ label: 'Клиент', value: values.customer_name });
+      if (values.device_type) {
+        const device = mapLabel('device_type', values.device_type);
+        const brand = values.device_brand ? ` ${values.device_brand}` : '';
+        const model = values.device_model ? ` ${values.device_model}` : '';
+        info.push({ label: 'Устройство', value: `${device}${brand}${model}`.trim() });
       }
-    } catch (e) {
-      console.error('Error parsing entity info:', e);
+      return info;
     }
 
-    return info;
+    if (log.entity_type === 'technician') {
+      const info: { label: string; value: string }[] = [];
+      if (values.full_name) info.push({ label: 'ФИО', value: values.full_name });
+      if (values.hire_date) {
+        info.push({
+          label: 'Дата найма',
+          value: new Date(values.hire_date).toLocaleDateString('ru-RU'),
+        });
+      }
+      if (values.specialization) info.push({ label: 'Специализация', value: mapLabel('specialization', values.specialization) });
+      return info;
+    }
+
+    if (log.entity_type === 'feedback') {
+      const info: { label: string; value: string }[] = [];
+      if (values.rating !== undefined) info.push({ label: 'Оценка', value: `${values.rating}/5` });
+      if (values.comment) info.push({ label: 'Комментарий', value: values.comment });
+      return info;
+    }
+
+    if (log.entity_type === 'customer') {
+      const info: { label: string; value: string }[] = [];
+      if (values.full_name) info.push({ label: 'ФИО', value: values.full_name });
+      if (values.phone) info.push({ label: 'Телефон', value: values.phone });
+      return info;
+    }
+
+    return [];
   };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-[24rem] items-center justify-center">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[color:var(--accent)]/30 border-t-[color:var(--accent)]" />
       </div>
     );
   }
 
   return (
-    <div className="p-4 md:p-8">
-      <div className="mb-6 md:mb-8">
-        <div className="flex items-center gap-3 mb-2">
-          <History className="w-6 h-6 text-gray-600 dark:text-gray-400" />
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">История изменений</h1>
-        </div>
-        <p className="text-gray-600 dark:text-gray-400">Лог всех изменений в системе</p>
-      </div>
-
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
-        <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Тип сущности
-              </label>
-              <select
-                value={filter.entityType || ''}
-                onChange={(e) => setFilter({ ...filter, entityType: e.target.value || undefined })}
-                className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-              >
-                <option value="">Все типы</option>
-                <option value="order">Заказы</option>
-                <option value="technician">Сотрудники</option>
-                <option value="profile">Профили</option>
-              </select>
-            </div>
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                ID сущности
-              </label>
-              <input
-                type="text"
-                value={filter.entityId || ''}
-                onChange={(e) => setFilter({ ...filter, entityId: e.target.value || undefined })}
-                placeholder="Введите ID..."
-                className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-              />
-            </div>
+    <div className="space-y-8 p-6">
+      <section>
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-[color:var(--bg-accent-soft)] text-[color:var(--accent)]">
+            <History className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="ui-page-title">История изменений</h1>
+            <p className="ui-page-subtitle">Лог всех изменений в системе</p>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <GlassCard className="p-4">
+        <div className="flex flex-col gap-4 md:flex-row">
+          <div className="flex-1">
+            <label className="ui-label mb-1">Тип сущности</label>
+            <select
+              value={filter.entityType || ''}
+              onChange={(e) => setFilter({ ...filter, entityType: e.target.value || undefined })}
+              className="ui-input"
+            >
+              <option value="">Все типы</option>
+              {Object.entries(ENTITY_CONFIG).map(([key, cfg]) => (
+                <option key={key} value={key}>{cfg.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1">
+            <label className="ui-label mb-1">ID сущности</label>
+            <input
+              type="text"
+              value={filter.entityId || ''}
+              onChange={(e) => setFilter({ ...filter, entityId: e.target.value || undefined })}
+              placeholder="Введите ID..."
+              className="ui-input"
+            />
+          </div>
+          <div className="flex items-end">
+            <EnhancedButton
+              variant="secondary"
+              icon={SearchX}
+              onClick={() => setFilter({})}
+            >
+              Сбросить
+            </EnhancedButton>
+          </div>
+        </div>
+      </GlassCard>
+
+      <GlassCard className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-              <tr>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Дата</th>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Тип</th>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Действие</th>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Изменил</th>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Изменения</th>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Информация</th>
+          <table className="w-full text-sm">
+            <thead className="bg-[color:var(--bg-muted)] text-left text-[color:var(--text-secondary)]">
+              <tr className="border-b border-[color:var(--border-soft)]">
+                <th className="px-4 py-3 font-medium md:px-6">Дата</th>
+                <th className="px-4 py-3 font-medium md:px-6">Тип</th>
+                <th className="px-4 py-3 font-medium md:px-6">Действие</th>
+                <th className="px-4 py-3 font-medium md:px-6">Изменил</th>
+                <th className="px-4 py-3 font-medium md:px-6">Изменения</th>
+                <th className="px-4 py-3 font-medium md:px-6">Информация</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {logs.map((log) => (
-                <tr key={log.id} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {new Date(log.created_at).toLocaleString('ru-RU')}
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center gap-2">
-                      {getEntityIcon(log.entity_type)}
-                      <span className="text-sm font-medium text-gray-900 dark:text-white">
-                        {getEntityLabel(log.entity_type)}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getActionColor(
-                        log.action
-                      )}`}
-                    >
-                      {getActionLabel(log.action)}
-                    </span>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {log.changed_by_name || log.changed_by_email || 'Система'}
-                  </td>
-                  <td className="px-4 md:px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
-                    <div className="max-w-md">
-                      {formatChanges(log)}
-                    </div>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
-                    {getEntityInfo(log).length > 0 ? (
-                      <div className="space-y-1">
-                        {getEntityInfo(log).map((info, idx) => (
-                          <div key={idx} className="text-xs">
-                            <span className="text-gray-500 dark:text-gray-400">{info.label}:</span>{' '}
-                            <span className="font-medium text-gray-900 dark:text-white">{info.value}</span>
-                          </div>
-                        ))}
+            <tbody className="divide-y divide-[color:var(--border-soft)]">
+              {logs.map((log) => {
+                const Icon = getEntityConfig(log.entity_type).icon;
+                const actionCfg = ACTION_CONFIG[log.action] || { label: log.action, cls: '' };
+                return (
+                  <tr key={log.id} className="hover:bg-[color:var(--bg-muted)]">
+                    <td className="whitespace-nowrap px-4 py-4 text-xs text-[color:var(--text-secondary)] md:px-6">
+                      {new Date(log.created_at).toLocaleString('ru-RU')}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 md:px-6">
+                      <div className="flex items-center gap-2">
+                        <Icon className="h-4 w-4 text-[color:var(--text-muted)]" />
+                        <span className="font-medium text-[color:var(--text-primary)]">
+                          {getEntityConfig(log.entity_type).label}
+                        </span>
                       </div>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 md:px-6">
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${actionCfg.cls}`}>
+                        {actionCfg.label}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 text-sm text-[color:var(--text-primary)] md:px-6">
+                      {log.changed_by_name || log.changed_by_email || 'Система'}
+                    </td>
+                    <td className="px-4 py-4 text-sm text-[color:var(--text-secondary)] md:px-6">
+                      <div className="max-w-md leading-relaxed">{formatChanges(log)}</div>
+                    </td>
+                    <td className="px-4 py-4 text-sm md:px-6">
+                      {getEntityInfo(log).length > 0 ? (
+                        <div className="space-y-0.5">
+                          {getEntityInfo(log).map((info, idx) => (
+                            <div key={idx} className="text-xs">
+                              <span className="text-[color:var(--text-muted)]">{info.label}:</span>{' '}
+                              <span className="font-medium text-[color:var(--text-primary)]">
+                                {info.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[color:var(--text-muted)]">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
         {logs.length === 0 && (
-          <div className="text-center py-12 text-gray-500 dark:text-gray-400">
+          <div className="px-6 py-12 text-center text-[color:var(--text-secondary)]">
             История изменений пуста
           </div>
         )}
-      </div>
+      </GlassCard>
     </div>
   );
 }
-

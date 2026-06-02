@@ -11,27 +11,29 @@ export function LineChart({ data, height = 200, color = '#3b82f6' }: LineChartPr
   const minValue = Math.min(...data.map((item) => item.value));
   const range = maxValue - minValue || 1;
 
-  const width = 600;
+  const vbWidth = 600;
   const padding = 40;
-  const chartWidth = width - padding * 2;
+  const chartWidth = vbWidth - padding * 2;
   const chartHeight = height - padding * 2;
 
   const points = data.map((item, index) => {
-    const x = padding + (index / (data.length - 1)) * chartWidth;
+    const x = data.length === 1 ? vbWidth / 2 : padding + (index / (data.length - 1)) * chartWidth;
     const y = padding + chartHeight - ((item.value - minValue) / range) * chartHeight;
     return { x, y, value: item.value };
   });
 
-  const pathData = points.map((point, index) => {
-    const command = index === 0 ? 'M' : 'L';
-    return `${command} ${point.x} ${point.y}`;
-  }).join(' ');
+  const pathData = points
+    .map((point, index) => {
+      const command = index === 0 ? 'M' : 'L';
+      return `${command} ${point.x} ${point.y}`;
+    })
+    .join(' ');
 
   const areaPathData = `${pathData} L ${points[points.length - 1].x} ${height - padding} L ${padding} ${height - padding} Z`;
 
   return (
-    <div className="space-y-2">
-      <svg width={width} height={height} className="overflow-visible">
+    <div className="w-full">
+      <svg viewBox={`0 0 ${vbWidth} ${height}`} className="w-full overflow-visible" style={{ height }}>
         <defs>
           <linearGradient id="areaGradient" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" style={{ stopColor: color, stopOpacity: 0.3 }} />
@@ -39,10 +41,7 @@ export function LineChart({ data, height = 200, color = '#3b82f6' }: LineChartPr
           </linearGradient>
         </defs>
 
-        <path
-          d={areaPathData}
-          fill="url(#areaGradient)"
-        />
+        <path d={areaPathData} fill="url(#areaGradient)" />
 
         <path
           d={pathData}

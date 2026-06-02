@@ -1,48 +1,71 @@
-import { useState, useEffect } from 'react';
-import { Bell, X, Check } from 'lucide-react';
-import { api } from '../lib/api';
+import { useEffect, useState } from 'react';
+import { Bell, Check, X } from 'lucide-react';
+import { Notification as ApiNotification, api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
-interface Notification {
-  id: string;
-  type: 'info' | 'warning' | 'error' | 'success';
-  title: string;
-  message: string;
-  link?: string;
-  is_read: boolean;
-  created_at: string;
+interface NotificationBellProps {
+  placement?: 'default' | 'sidebar';
 }
 
-export function NotificationBell() {
+type NotificationType = ApiNotification['type'];
+
+const typeAccentMap: Record<NotificationType, string> = {
+  info: 'bg-sky-500',
+  success: 'bg-emerald-500',
+  warning: 'bg-amber-500',
+  error: 'bg-rose-500',
+};
+
+const validNotificationTypes: NotificationType[] = ['info', 'success', 'warning', 'error'];
+
+function normalizeNotificationType(type: string): NotificationType {
+  return validNotificationTypes.includes(type as NotificationType)
+    ? (type as NotificationType)
+    : 'info';
+}
+
+export function NotificationBell({ placement = 'default' }: NotificationBellProps) {
   const { user } = useAuth();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifications, setNotifications] = useState<ApiNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
-    if (user) {
-      loadNotifications();
-      // Обновляем каждые 30 секунд
-      const interval = setInterval(loadNotifications, 30000);
-      return () => clearInterval(interval);
+    if (!user) {
+      return;
     }
+
+    void loadNotifications();
+    const interval = setInterval(() => {
+      void loadNotifications();
+    }, 30000);
+
+    return () => clearInterval(interval);
   }, [user]);
 
   const loadNotifications = async () => {
     try {
       const data = await api.getNotifications();
-      setNotifications(data || []);
-      setUnreadCount(data?.filter((n: Notification) => !n.is_read).length || 0);
+      const normalized = (data || []).map((notification) => ({
+        ...notification,
+        type: normalizeNotificationType(notification.type),
+      }));
+      setNotifications(normalized);
+      setUnreadCount(normalized.filter((notification) => !notification.is_read).length);
     } catch (error) {
       console.error('Error loading notifications:', error);
     }
   };
 
   const markAsRead = async (id: string) => {
+    console.log('[NotificationBell] markAsRead called, id:', id);
     try {
-      await api.markNotificationAsRead(id);
+      const result = await api.markNotificationAsRead(id);
+      console.log('[NotificationBell] markAsRead result:', result);
       setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+        prev.map((notification) =>
+          notification.id === id ? { ...notification, is_read: true } : notification,
+        ),
       );
       setUnreadCount((prev) => Math.max(0, prev - 1));
     } catch (error) {
@@ -51,38 +74,36 @@ export function NotificationBell() {
   };
 
   const markAllAsRead = async () => {
+    console.log('[NotificationBell] markAllAsRead called');
     try {
-      await api.markAllNotificationsAsRead();
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      const result = await api.markAllNotificationsAsRead();
+      console.log('[NotificationBell] markAllAsRead result:', result);
+      setNotifications((prev) => prev.map((notification) => ({ ...notification, is_read: true })));
       setUnreadCount(0);
     } catch (error) {
       console.error('Error marking all as read:', error);
     }
   };
 
-  const getNotificationColor = (type: string) => {
-    switch (type) {
-      case 'success':
-        return 'bg-green-100 dark:bg-green-900/20 border-green-200 dark:border-green-800';
-      case 'warning':
-        return 'bg-yellow-100 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800';
-      case 'error':
-        return 'bg-red-100 dark:bg-red-900/20 border-red-200 dark:border-red-800';
-      default:
-        return 'bg-blue-100 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800';
-    }
-  };
+  const panelDesktopClass =
+    placement === 'sidebar'
+      ? 'md:absolute md:left-full md:top-[360px] md:ml-3 md:max-h-[calc(100vh-24rem)] md:w-[24rem]'
+      : 'md:absolute md:right-0 md:top-full md:mt-2 md:max-h-[calc(100vh-6rem)] md:w-[25rem]';
+
+  const panelClassName =
+    `fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[calc(100vw-2rem)] max-w-[25rem] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] shadow-[var(--shadow-panel)] ${panelDesktopClass}`;
 
   return (
-    <div className="relative">
+    <div className="relative flex-none">
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="relative inline-flex h-10 w-10 items-center justify-center rounded-[14px] border border-transparent text-[color:var(--text-secondary)] transition hover:border-[color:var(--border-soft)] hover:bg-[color:var(--bg-muted)] hover:text-[color:var(--text-primary)]"
         title="Уведомления"
       >
-        <Bell className="w-5 h-5" />
+        <Bell className="h-5 w-5" />
         {unreadCount > 0 && (
-          <span className="absolute top-0 right-0 w-4 h-4 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
+          <span className="absolute -right-1 -top-1 inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-[color:var(--danger)] px-1 text-[10px] font-semibold text-white">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -90,67 +111,76 @@ export function NotificationBell() {
 
       {isOpen && (
         <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setIsOpen(false)}
-          />
-          <div className="absolute right-0 mt-2 w-80 md:w-96 bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700 z-50 max-h-96 overflow-hidden flex flex-col">
-            <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <h3 className="font-semibold text-gray-900 dark:text-white">Уведомления</h3>
+          <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
+          <div className={panelClassName}>
+            <div className="flex items-center justify-between border-b border-[color:var(--border-soft)] px-4 py-4">
+              <div>
+                <h3 className="text-sm font-semibold text-[color:var(--text-primary)]">
+                  Уведомления
+                </h3>
+                <p className="mt-1 text-xs text-[color:var(--text-secondary)]">
+                  {unreadCount > 0 ? `Новых: ${unreadCount}` : 'Все уведомления прочитаны'}
+                </p>
+              </div>
+
               <div className="flex items-center gap-2">
                 {unreadCount > 0 && (
                   <button
+                    type="button"
                     onClick={markAllAsRead}
-                    className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                    className="rounded-[12px] px-3 py-2 text-xs font-medium text-[color:var(--accent)] transition hover:bg-[color:var(--bg-muted)]"
                   >
                     Прочитать все
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() => setIsOpen(false)}
-                  className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[12px] text-[color:var(--text-secondary)] transition hover:bg-[color:var(--bg-muted)] hover:text-[color:var(--text-primary)]"
+                  title="Закрыть"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
 
-            <div className="overflow-y-auto flex-1">
+            <div className="flex-1 overflow-y-auto">
               {notifications.length === 0 ? (
-                <div className="p-8 text-center text-gray-500 dark:text-gray-400">
-                  Нет уведомлений
+                <div className="px-6 py-10 text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[16px] bg-[color:var(--bg-muted)] text-[color:var(--text-secondary)]">
+                    <Bell className="h-5 w-5" />
+                  </div>
+                  <p className="mt-4 text-sm font-medium text-[color:var(--text-primary)]">
+                    Новых уведомлений нет
+                  </p>
+                  <p className="mt-1 text-sm text-[color:var(--text-secondary)]">
+                    Когда появятся события по заказам или складу, они будут здесь.
+                  </p>
                 </div>
               ) : (
-                <div className="divide-y divide-gray-200 dark:divide-gray-700">
+                <div className="divide-y divide-[color:var(--border-soft)]">
                   {notifications.map((notification) => (
                     <div
                       key={notification.id}
-                      className={`p-4 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${
-                        !notification.is_read ? 'bg-blue-50/50 dark:bg-blue-900/10' : ''
+                      className={`px-4 py-4 transition hover:bg-[color:var(--bg-muted)] ${
+                        !notification.is_read ? 'bg-[color:var(--bg-accent-soft)]/55' : ''
                       }`}
                     >
                       <div className="flex items-start gap-3">
-                        <div
-                          className={`w-2 h-2 rounded-full mt-2 ${
-                            notification.type === 'success'
-                              ? 'bg-green-500'
-                              : notification.type === 'warning'
-                              ? 'bg-yellow-500'
-                              : notification.type === 'error'
-                              ? 'bg-red-500'
-                              : 'bg-blue-500'
-                          }`}
+                        <span
+                          className={`mt-1 h-2.5 w-2.5 flex-none rounded-full ${typeAccentMap[notification.type]}`}
                         />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex-1">
-                              <p className="text-sm font-medium text-gray-900 dark:text-white">
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[color:var(--text-primary)]">
                                 {notification.title}
                               </p>
-                              <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                              <p className="mt-1 break-words text-sm leading-5 text-[color:var(--text-secondary)]">
                                 {notification.message}
                               </p>
-                              <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                              <p className="mt-2 text-xs text-[color:var(--text-muted)]">
                                 {new Date(notification.created_at).toLocaleString('ru-RU', {
                                   day: '2-digit',
                                   month: '2-digit',
@@ -159,13 +189,15 @@ export function NotificationBell() {
                                 })}
                               </p>
                             </div>
+
                             {!notification.is_read && (
                               <button
+                                type="button"
                                 onClick={() => markAsRead(notification.id)}
-                                className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                                className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-[12px] text-[color:var(--text-secondary)] transition hover:bg-[color:var(--bg-surface)] hover:text-[color:var(--text-primary)]"
                                 title="Отметить как прочитанное"
                               >
-                                <Check className="w-4 h-4" />
+                                <Check className="h-4 w-4" />
                               </button>
                             )}
                           </div>
@@ -182,4 +214,3 @@ export function NotificationBell() {
     </div>
   );
 }
-

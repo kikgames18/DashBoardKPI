@@ -1,26 +1,44 @@
 import { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
-import { Download, Upload, Database, AlertCircle, CheckCircle, Loader } from 'lucide-react';
+import {
+  Download,
+  Upload,
+  Database,
+  AlertCircle,
+  CheckCircle,
+  Loader,
+  FileJson,
+  Clock,
+} from 'lucide-react';
+import { GlassCard } from '../components/GlassCard';
+import { EnhancedButton } from '../components/EnhancedButton';
 
 export function BackupPage() {
   const { isAdmin } = useAuth();
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [backupData, setBackupData] = useState<any>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [filePreview, setFilePreview] = useState<{
+    version: string;
+    created_at: string;
+    stats: { label: string; count: number }[];
+  } | null>(null);
 
   if (!isAdmin) {
     return (
-      <div className="p-4 md:p-8">
-        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
-          <div className="flex items-center gap-2 text-red-800 dark:text-red-200">
-            <AlertCircle className="w-5 h-5" />
-            <p className="font-medium">Доступ запрещен</p>
+      <div className="p-6">
+        <GlassCard className="flex items-start gap-3 border border-rose-200/50 p-5 dark:border-rose-800/50">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
+          <div>
+            <p className="font-medium text-[color:var(--text-primary)]">Доступ запрещён</p>
+            <p className="mt-1 text-sm text-[color:var(--text-secondary)]">
+              Только администраторы могут управлять резервными копиями.
+            </p>
           </div>
-          <p className="text-red-600 dark:text-red-300 mt-2 text-sm">
-            Только администраторы могут управлять резервными копиями.
-          </p>
-        </div>
+        </GlassCard>
       </div>
     );
   }
@@ -29,10 +47,10 @@ export function BackupPage() {
     setLoading(true);
     setMessage(null);
     try {
-      const backup = await api.createBackup();
-      setBackupData(backup);
-      
-      // Скачать файл
+      const res: any = await api.createBackup();
+      const backup = res.backup;
+      setBackupData(res);
+
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -51,214 +69,314 @@ export function BackupPage() {
     }
   };
 
-  const handleRestoreBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
 
+    setPendingFile(file);
+    setMessage(null);
+    setShowModal(true);
+
+    try {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const backup = JSON.parse(e.target?.result as string);
+          if (!backup.data || !backup.version) {
+            setFilePreview(null);
+            setMessage({ type: 'error', text: 'Неверный формат файла резервной копии' });
+            setShowModal(false);
+            return;
+          }
+          setFilePreview({
+            version: backup.version,
+            created_at: backup.created_at || '—',
+            stats: [
+              { label: 'Заказы', count: backup.data.orders?.length || 0 },
+              { label: 'Сотрудники', count: backup.data.technicians?.length || 0 },
+              { label: 'Записи аудита', count: backup.data.audit_log?.length || 0 },
+              { label: 'Уведомления', count: backup.data.notifications?.length || 0 },
+            ],
+          });
+        } catch {
+          setFilePreview(null);
+          setMessage({ type: 'error', text: 'Не удалось прочитать файл' });
+          setShowModal(false);
+        }
+      };
+      reader.readAsText(file);
+    } catch {
+      setFilePreview(null);
+      setMessage({ type: 'error', text: 'Ошибка при чтении файла' });
+      setShowModal(false);
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingFile) return;
+    setShowModal(false);
     setLoading(true);
     setMessage(null);
 
     try {
-      const text = await file.text();
+      const text = await pendingFile.text();
       const backup = JSON.parse(text);
-
-      if (!backup.data || !backup.version) {
-        throw new Error('Неверный формат файла резервной копии');
-      }
-
-      // Подтверждение
-      const confirmed = window.confirm(
-        'ВНИМАНИЕ! Восстановление из резервной копии заменит все текущие данные (кроме пользователей). Продолжить?'
-      );
-
-      if (!confirmed) {
-        setLoading(false);
-        return;
-      }
-
       await api.restoreBackup(backup);
       setMessage({ type: 'success', text: 'Резервная копия успешно восстановлена' });
-      
-      // Обновить страницу через 2 секунды
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      setTimeout(() => window.location.reload(), 2000);
     } catch (error: any) {
-      setMessage({ type: 'error', text: error.message || 'Ошибка при восстановлении резервной копии' });
+      setMessage({
+        type: 'error',
+        text: error.message || 'Ошибка при восстановлении резервной копии',
+      });
     } finally {
       setLoading(false);
-      // Сбросить input
-      event.target.value = '';
+      setPendingFile(null);
+      setFilePreview(null);
     }
   };
 
+  const dismissModal = () => {
+    setShowModal(false);
+    setPendingFile(null);
+    setFilePreview(null);
+    const input = document.getElementById('backup-file-input') as HTMLInputElement;
+    if (input) input.value = '';
+  };
+
   return (
-    <div className="p-4 md:p-8">
-      <div className="mb-6 md:mb-8">
-        <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Резервное копирование</h1>
-        <p className="text-gray-600 dark:text-gray-400 mt-1">Создание и восстановление резервных копий данных</p>
-      </div>
+    <div className="space-y-8 p-6">
+      <section>
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-[14px] bg-[color:var(--bg-accent-soft)] text-[color:var(--accent)]">
+            <Database className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="ui-page-title">Резервное копирование</h1>
+            <p className="ui-page-subtitle">Создание и восстановление резервных копий данных</p>
+          </div>
+        </div>
+      </section>
 
       {message && (
-        <div
-          className={`mb-6 p-4 rounded-lg flex items-center gap-2 ${
+        <GlassCard
+          className={`flex items-center gap-3 border p-4 ${
             message.type === 'success'
-              ? 'bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-green-800 dark:text-green-200'
-              : 'bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+              ? 'border-emerald-200/50 dark:border-emerald-800/50'
+              : 'border-rose-200/50 dark:border-rose-800/50'
           }`}
         >
           {message.type === 'success' ? (
-            <CheckCircle className="w-5 h-5" />
+            <CheckCircle className="h-5 w-5 shrink-0 text-emerald-500" />
           ) : (
-            <AlertCircle className="w-5 h-5" />
+            <AlertCircle className="h-5 w-5 shrink-0 text-rose-500" />
           )}
-          <p className="font-medium">{message.text}</p>
-        </div>
+          <p className="text-sm font-medium text-[color:var(--text-primary)]">{message.text}</p>
+        </GlassCard>
       )}
 
-      <div className="grid md:grid-cols-2 gap-6">
-        {/* Создание резервной копии */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-8 border border-gray-200 dark:border-gray-700 flex flex-col min-h-[500px]">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-              <Download className="w-6 h-6 text-blue-600 dark:text-blue-400" />
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Создание */}
+        <GlassCard className="flex min-h-[28rem] flex-col p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[color:var(--bg-accent-soft)] text-[color:var(--accent)]">
+              <Download className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Создать резервную копию</h2>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Экспорт всех данных системы</p>
+              <h2 className="text-lg font-semibold text-[color:var(--text-primary)]">
+                Создать резервную копию
+              </h2>
+              <p className="text-sm text-[color:var(--text-secondary)]">
+                Экспорт всех данных системы
+              </p>
             </div>
           </div>
 
-          <div className="space-y-6 flex-1 flex flex-col">
-            <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-6 flex-1">
-              <h3 className="font-medium text-gray-900 dark:text-white mb-4 text-base">Что будет включено:</h3>
-              <ul className="text-sm text-gray-600 dark:text-gray-400 space-y-2.5">
-                <li className="flex items-start">
-                  <span className="mr-2">•</span>
+          <div className="mt-6 flex flex-1 flex-col">
+            <div className="flex-1 rounded-[14px] bg-[color:var(--bg-muted)] p-5">
+              <p className="mb-3 text-sm font-medium text-[color:var(--text-primary)]">
+                Что будет включено:
+              </p>
+              <ul className="space-y-2 text-sm text-[color:var(--text-secondary)]">
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--accent)]" />
                   <span>Все заказы</span>
                 </li>
-                <li className="flex items-start">
-                  <span className="mr-2">•</span>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--accent)]" />
                   <span>Все сотрудники</span>
                 </li>
-                <li className="flex items-start">
-                  <span className="mr-2">•</span>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--accent)]" />
                   <span>История изменений</span>
                 </li>
-                <li className="flex items-start">
-                  <span className="mr-2">•</span>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--accent)]" />
                   <span>Уведомления</span>
                 </li>
-                <li className="flex items-start text-gray-500 dark:text-gray-500">
-                  <span className="mr-2">•</span>
-                  <span>Пользователи (не включаются в резервную копию)</span>
+                <li className="flex items-start gap-2 text-[color:var(--text-muted)]">
+                  <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--text-muted)]" />
+                  <span>Пользователи <span className="italic">(не включаются)</span></span>
                 </li>
               </ul>
             </div>
           </div>
 
-          <button
+          <EnhancedButton
+            variant="primary"
+            icon={loading ? Loader : Download}
+            fullWidth
             onClick={handleCreateBackup}
             disabled={loading}
-            className="w-full bg-blue-600 text-white px-4 py-3 rounded-lg hover:bg-blue-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-6"
+            className="mt-6"
           >
-            {loading ? (
-              <>
-                <Loader className="w-5 h-5 animate-spin" />
-                <span>Создание...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-5 h-5" />
-                <span>Создать резервную копию</span>
-              </>
-            )}
-          </button>
-        </div>
+            {loading ? 'Создание...' : 'Создать резервную копию'}
+          </EnhancedButton>
+        </GlassCard>
 
-        {/* Восстановление из резервной копии */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-8 border border-gray-200 dark:border-gray-700 flex flex-col min-h-[500px]">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 bg-green-100 dark:bg-green-900/30 rounded-lg">
-              <Upload className="w-6 h-6 text-green-600 dark:text-green-400" />
+        {/* Восстановление */}
+        <GlassCard className="flex min-h-[28rem] flex-col p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400">
+              <Upload className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Восстановить из копии</h2>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Импорт данных из файла</p>
-            </div>
-          </div>
-
-          <div className="space-y-6 flex-1 flex flex-col">
-            <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-6">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 text-yellow-600 dark:text-yellow-400 flex-shrink-0 mt-0.5" />
-                <div className="text-sm text-yellow-800 dark:text-yellow-200">
-                  <p className="font-medium mb-2 text-base">Внимание!</p>
-                  <p>Восстановление заменит все текущие данные (кроме пользователей). Убедитесь, что у вас есть актуальная резервная копия.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <label className="block mt-6">
-            <input
-              type="file"
-              accept=".json"
-              onChange={handleRestoreBackup}
-              disabled={loading}
-              className="hidden"
-              id="backup-file-input"
-            />
-            <div className="w-full bg-green-600 text-white px-4 py-3 rounded-lg hover:bg-green-700 transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
-              {loading ? (
-                <>
-                  <Loader className="w-5 h-5 animate-spin" />
-                  <span>Восстановление...</span>
-                </>
-              ) : (
-                <>
-                  <Upload className="w-5 h-5" />
-                  <span>Выбрать файл и восстановить</span>
-                </>
-              )}
-            </div>
-          </label>
-        </div>
-      </div>
-
-      {/* Информация о резервной копии */}
-      {backupData && (
-        <div className="mt-6 bg-white dark:bg-gray-800 rounded-lg shadow-md p-6 border border-gray-200 dark:border-gray-700">
-          <div className="flex items-center gap-3 mb-4">
-            <Database className="w-6 h-6 text-gray-600 dark:text-gray-400" />
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Информация о резервной копии</h2>
-          </div>
-          <div className="grid md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Версия формата:</p>
-              <p className="font-medium text-gray-900 dark:text-white">{backupData.version}</p>
-            </div>
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Дата создания:</p>
-              <p className="font-medium text-gray-900 dark:text-white">
-                {new Date(backupData.created_at).toLocaleString('ru-RU')}
+              <h2 className="text-lg font-semibold text-[color:var(--text-primary)]">
+                Восстановить из копии
+              </h2>
+              <p className="text-sm text-[color:var(--text-secondary)]">
+                Импорт данных из файла
               </p>
             </div>
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Заказов:</p>
-              <p className="font-medium text-gray-900 dark:text-white">{backupData.data?.orders?.length || 0}</p>
+          </div>
+
+          <div className="mt-6 flex flex-1 flex-col">
+            <GlassCard className="flex-1 border border-amber-200/50 bg-amber-50/50 p-5 dark:border-amber-800/50 dark:bg-amber-900/10">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+                <div className="text-sm">
+                  <p className="mb-1 font-medium text-amber-800 dark:text-amber-200">
+                    Внимание!
+                  </p>
+                  <p className="text-amber-700 dark:text-amber-300">
+                    Восстановление заменит все текущие данные (кроме пользователей). Убедитесь, что
+                    у вас есть актуальная резервная копия.
+                  </p>
+                </div>
+              </div>
+            </GlassCard>
+          </div>
+
+          <input
+            type="file"
+            accept=".json"
+            onChange={handleFileSelect}
+            disabled={loading}
+            className="hidden"
+            id="backup-file-input"
+          />
+          <EnhancedButton
+            variant="success"
+            icon={loading ? Loader : Upload}
+            fullWidth
+            disabled={loading}
+            className="mt-6"
+            onClick={() => document.getElementById('backup-file-input')?.click()}
+          >
+            {loading ? 'Восстановление...' : 'Выбрать файл и восстановить'}
+          </EnhancedButton>
+        </GlassCard>
+      </div>
+
+      {/* Информация о созданной копии */}
+      {backupData && (
+        <GlassCard className="p-6">
+          <div className="mb-4 flex items-center gap-3">
+            <FileJson className="h-5 w-5 text-[color:var(--text-muted)]" />
+            <h2 className="text-lg font-semibold text-[color:var(--text-primary)]">
+              Информация о резервной копии
+            </h2>
+          </div>
+          <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              { label: 'Версия формата', value: backupData.backup?.version },
+              {
+                label: 'Дата создания',
+                value: new Date(backupData.backup?.created_at).toLocaleString('ru-RU'),
+              },
+            ].map((item) => (
+              <div key={item.label}>
+                <p className="text-[color:var(--text-muted)]">{item.label}</p>
+                <p className="font-medium text-[color:var(--text-primary)]">{item.value}</p>
+              </div>
+            ))}
+            {[
+              { label: 'Заказов', count: backupData.stats?.orders_count || 0 },
+              { label: 'Сотрудников', count: backupData.stats?.technicians_count || 0 },
+              { label: 'Записей в истории', count: backupData.stats?.audit_entries || 0 },
+              { label: 'Уведомлений', count: backupData.stats?.notifications_count || 0 },
+            ].map((item) => (
+              <div key={item.label}>
+                <p className="text-[color:var(--text-muted)]">{item.label}</p>
+                <p className="font-medium text-[color:var(--text-primary)]">{item.count}</p>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Модал подтверждения восстановления */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-[22px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] p-6 shadow-[var(--shadow-panel)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <h3 className="text-lg font-semibold text-[color:var(--text-primary)]">
+                Подтверждение восстановления
+              </h3>
             </div>
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Сотрудников:</p>
-              <p className="font-medium text-gray-900 dark:text-white">{backupData.data?.technicians?.length || 0}</p>
-            </div>
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Записей в истории:</p>
-              <p className="font-medium text-gray-900 dark:text-white">{backupData.data?.audit_log?.length || 0}</p>
-            </div>
-            <div>
-              <p className="text-gray-600 dark:text-gray-400">Уведомлений:</p>
-              <p className="font-medium text-gray-900 dark:text-white">{backupData.data?.notifications?.length || 0}</p>
+
+            {filePreview && (
+              <>
+                <div className="mb-4 rounded-[14px] bg-[color:var(--bg-muted)] p-4 text-sm">
+                  <div className="mb-1 flex items-center gap-2 text-[color:var(--text-muted)]">
+                    <FileJson className="h-4 w-4" />
+                    <span>{pendingFile?.name}</span>
+                  </div>
+                  <div className="mb-1 flex items-center gap-2 text-[color:var(--text-muted)]">
+                    <Clock className="h-4 w-4" />
+                    <span>Создан: {new Date(filePreview.created_at).toLocaleString('ru-RU')}</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {filePreview.stats.map((s) => (
+                      <div key={s.label}>
+                        <span className="text-[color:var(--text-muted)]">{s.label}:</span>{' '}
+                        <span className="font-medium text-[color:var(--text-primary)]">
+                          {s.count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="mb-6 text-sm text-[color:var(--text-secondary)]">
+                  Все текущие данные будут заменены. Пользователи не затрагиваются.
+                </p>
+              </>
+            )}
+
+            <div className="flex justify-end gap-3">
+              <EnhancedButton variant="secondary" onClick={dismissModal}>
+                Отмена
+              </EnhancedButton>
+              <EnhancedButton variant="danger" onClick={handleConfirmRestore}>
+                Восстановить
+              </EnhancedButton>
             </div>
           </div>
         </div>
@@ -266,4 +384,3 @@ export function BackupPage() {
     </div>
   );
 }
-

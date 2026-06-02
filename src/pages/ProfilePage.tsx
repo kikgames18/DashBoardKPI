@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
-import { User, Mail, Shield, Save, Lock } from 'lucide-react';
+import { User, Mail, Phone, Shield, Calendar, Save, Lock } from 'lucide-react';
 
 export function ProfilePage() {
-  const { profile, user } = useAuth();
+  const { profile } = useAuth();
   const [formData, setFormData] = useState({
     full_name: '',
     email: '',
+    phone: '',
   });
   const [passwordData, setPasswordData] = useState({
     currentPassword: '',
@@ -26,6 +27,7 @@ export function ProfilePage() {
       setFormData({
         full_name: profile.full_name || '',
         email: profile.email || '',
+        phone: profile.phone || '',
       });
     }
   }, [profile]);
@@ -86,7 +88,9 @@ export function ProfilePage() {
     <div className="p-4 md:p-8">
       <div className="mb-6 md:mb-8">
         <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Профиль</h1>
-        <p className="text-gray-600 dark:text-gray-400 mt-1">Управление личными данными и настройками</p>
+        <p className="text-gray-600 dark:text-gray-400 mt-1">
+          Управление личными данными и настройками
+        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -109,7 +113,18 @@ export function ProfilePage() {
               <Mail className="w-5 h-5 text-gray-400" />
               <div>
                 <p className="text-sm text-gray-500 dark:text-gray-400">Email</p>
-                <p className="text-sm font-medium text-gray-900 dark:text-white">{profile?.email}</p>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  {profile?.email}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <Phone className="w-5 h-5 text-gray-400" />
+              <div>
+                <p className="text-sm text-gray-500 dark:text-gray-400">Телефон</p>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  {profile?.phone || 'Не указан'}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
@@ -121,12 +136,29 @@ export function ProfilePage() {
                 </p>
               </div>
             </div>
+            <div className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <Calendar className="w-5 h-5 text-gray-400" />
+              <div>
+                <p className="text-sm text-gray-500 dark:text-gray-400">Дата регистрации</p>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  {profile?.created_at
+                    ? new Date(profile.created_at).toLocaleDateString('ru-RU', {
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                      })
+                    : '—'}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Редактирование профиля */}
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Редактировать профиль</h3>
+          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+            Редактировать профиль
+          </h3>
           <form onSubmit={handleProfileUpdate} className="space-y-4">
             {error && (
               <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
@@ -160,6 +192,19 @@ export function ProfilePage() {
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Телефон
+              </label>
+              <input
+                type="tel"
+                value={formData.phone}
+                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+                placeholder="+7 (999) 111-22-33"
               />
             </div>
 
@@ -199,7 +244,9 @@ export function ProfilePage() {
               <input
                 type="password"
                 value={passwordData.currentPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
+                onChange={(e) =>
+                  setPasswordData({ ...passwordData, currentPassword: e.target.value })
+                }
                 className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
                 required
               />
@@ -226,7 +273,9 @@ export function ProfilePage() {
               <input
                 type="password"
                 value={passwordData.confirmPassword}
-                onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
+                onChange={(e) =>
+                  setPasswordData({ ...passwordData, confirmPassword: e.target.value })
+                }
                 className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
                 required
                 minLength={6}
@@ -247,4 +296,3 @@ export function ProfilePage() {
     </div>
   );
 }
-

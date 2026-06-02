@@ -1,31 +1,32 @@
-import { useState } from 'react';
-import { useAuth } from '../contexts/AuthContext';
+﻿import { useState } from 'react';
 import { LogIn, UserPlus } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 
 export function LoginPage() {
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { signIn, signUp } = useAuth();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setError('');
     setLoading(true);
 
     try {
       if (isLogin) {
-        const { error } = await signIn(email, password);
-        if (error) {
-          setError(error.message);
+        const { error: signInError } = await signIn(email, password);
+        if (signInError) {
+          setError(signInError.message);
         }
       } else {
-        const { error } = await signUp(email, password, fullName);
-        if (error) {
-          setError(error.message);
+        const { error: signUpError } = await signUp(email, password, fullName, phone);
+        if (signUpError) {
+          setError(signUpError.message);
         }
       }
     } finally {
@@ -34,128 +35,181 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-gray-900 dark:to-gray-800 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-md p-6 md:p-8">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-full mb-4">
-            <LogIn className="w-8 h-8 text-white" />
-          </div>
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white mb-2">Сервис всем</h1>
-          <p className="text-gray-600 dark:text-gray-400">Система управления KPI</p>
-        </div>
-
-        <div className="flex gap-2 mb-6">
-          <button
-            type="button"
-            onClick={() => setIsLogin(true)}
-            className={`flex-1 py-2 px-4 rounded-lg font-medium transition-colors ${
-              isLogin
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
-            Вход
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsLogin(false)}
-            className={`flex-1 py-2 px-4 rounded-lg font-medium transition-colors ${
-              !isLogin
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
-            Регистрация
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {!isLogin && (
-            <div>
-              <label htmlFor="fullName" className="block text-sm font-medium text-gray-700 mb-1">
-                Полное имя
-              </label>
-              <input
-                id="fullName"
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
+    <div className="min-h-screen bg-[color:var(--bg-base)] px-4 py-8">
+      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-center justify-center">
+        <div className="grid w-full overflow-hidden rounded-[28px] border border-[color:var(--border-soft)] bg-[color:var(--bg-surface)] shadow-[var(--shadow-panel)] lg:grid-cols-[1.1fr_0.9fr]">
+          <section className="relative hidden overflow-hidden border-r border-[color:var(--border-soft)] bg-[linear-gradient(160deg,rgba(15,23,42,0.98),rgba(30,41,59,0.94))] p-10 text-white lg:flex lg:flex-col lg:justify-between">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.2),transparent_35%),radial-gradient(circle_at_bottom_right,rgba(14,165,233,0.16),transparent_28%)]" />
+            <div className="relative z-10">
+              <div className="inline-flex h-14 w-14 items-center justify-center overflow-hidden rounded-[18px] bg-white/10 ring-1 ring-white/20 backdrop-blur">
+                <img src="/android-chrome-192x192.png" alt="KPI" className="h-10 w-10" />
+              </div>
+              <h1 className="mt-8 max-w-md text-4xl font-semibold tracking-tight">
+                KPI-дашборд сервисного центра
+              </h1>
+              <p className="mt-4 max-w-lg text-sm leading-6 text-slate-300">
+                Заказы, клиенты, сотрудники, склад и KPI-метрики — вся операционная картина в
+                реальном времени.
+              </p>
             </div>
-          )}
 
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-            />
-          </div>
-
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
-              Пароль
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-              minLength={6}
-            />
-          </div>
-
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
-              {error}
+            <div className="relative z-10 rounded-[24px] border border-white/10 bg-white/6 p-6 backdrop-blur">
+              <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
+                Быстрый старт
+              </p>
+              <p className="mt-3 text-lg font-semibold text-white">Вход в дашборд</p>
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                Заполните данные для входа — и вся аналитика, заказы и склад будут доступны в одном
+                дашборде.
+              </p>
             </div>
-          )}
+          </section>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-blue-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {loading ? (
-              <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            ) : isLogin ? (
-              <>
-                <LogIn className="w-5 h-5" />
-                Войти
-              </>
-            ) : (
-              <>
-                <UserPlus className="w-5 h-5" />
-                Зарегистрироваться
-              </>
-            )}
-          </button>
-        </form>
+          <section className="p-6 sm:p-8 lg:p-10">
+            <div className="mx-auto max-w-md">
+              <div className="mb-8">
+                <p className="ui-label">Вход в систему</p>
+                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+                  Дашборд KPI
+                </h2>
+                <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+                  Авторизуйтесь, чтобы продолжить работу с заказами, клиентами и складом.
+                </p>
+              </div>
 
-        {isLogin && (
-          <div className="mt-6 text-center">
-            <button
-              type="button"
-              onClick={() => {
-                // TODO: Реализовать восстановление пароля
-                alert('Для восстановления пароля обратитесь к администратору системы.');
-              }}
-              className="text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
-            >
-              Забыли пароль?
-            </button>
-          </div>
-        )}
+              <div className="mb-6 grid grid-cols-2 gap-2 rounded-[18px] bg-[color:var(--bg-muted)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setIsLogin(true)}
+                  className={`rounded-[14px] px-4 py-2.5 text-sm font-medium transition ${
+                    isLogin
+                      ? 'bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] shadow-[var(--shadow-soft)]'
+                      : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]'
+                  }`}
+                >
+                  Вход
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLogin(false)}
+                  className={`rounded-[14px] px-4 py-2.5 text-sm font-medium transition ${
+                    !isLogin
+                      ? 'bg-[color:var(--bg-surface)] text-[color:var(--text-primary)] shadow-[var(--shadow-soft)]'
+                      : 'text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]'
+                  }`}
+                >
+                  Регистрация
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-5">
+                {!isLogin && (
+                  <div>
+                    <label htmlFor="fullName" className="ui-label">
+                      Полное имя
+                    </label>
+                    <input
+                      id="fullName"
+                      type="text"
+                      value={fullName}
+                      onChange={(event) => setFullName(event.target.value)}
+                      className="ui-input mt-2"
+                      placeholder="Иван Петров"
+                      required
+                    />
+                  </div>
+                )}
+
+                {!isLogin && (
+                  <div>
+                    <label htmlFor="phone" className="ui-label">
+                      Телефон (для привязки заказов)
+                    </label>
+                    <input
+                      id="phone"
+                      type="tel"
+                      value={phone}
+                      onChange={(event) => setPhone(event.target.value)}
+                      className="ui-input mt-2"
+                      placeholder="+7 (999) 123-45-67"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="email" className="ui-label">
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    className="ui-input mt-2"
+                    placeholder="admin@service.ru"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="password" className="ui-label">
+                    Пароль
+                  </label>
+                  <input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    className="ui-input mt-2"
+                    placeholder="Минимум 6 символов"
+                    required
+                    minLength={6}
+                  />
+                </div>
+
+                {error && (
+                  <div className="rounded-[18px] border border-[color:rgba(239,68,68,0.22)] bg-[color:rgba(239,68,68,0.08)] px-4 py-3 text-sm text-[color:var(--danger)]">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[16px] bg-[color:var(--accent)] px-5 py-3 text-sm font-semibold text-white shadow-[var(--shadow-soft)] transition hover:bg-[color:var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {loading ? (
+                    <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/50 border-t-white" />
+                  ) : isLogin ? (
+                    <>
+                      <LogIn className="h-5 w-5" />
+                      Войти
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="h-5 w-5" />
+                      Зарегистрироваться
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {isLogin && (
+                <div className="mt-6 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      alert('Для восстановления пароля обратитесь к администратору системы.');
+                    }}
+                    className="text-sm font-medium text-[color:var(--accent)] transition hover:text-[color:var(--accent-strong)]"
+                  >
+                    Забыли пароль?
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );

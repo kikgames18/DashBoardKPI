@@ -1,623 +1,401 @@
-import { useEffect, useState, useCallback } from 'react';
-import { api } from '../lib/api';
-import { MetricCard } from '../components/MetricCard';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Activity,
+  Download,
+  RefreshCw,
+  Target,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
+import { Feedback, KpiTarget, RevenuePlanRecord, ServiceOrder, Technician, api } from '../lib/api';
 import { DonutChart } from '../components/charts/DonutChart';
-import { LineChart } from '../components/charts/LineChart';
-import { PieChart } from '../components/charts/PieChart';
-import { BarChart } from '../components/charts/BarChart';
-import { StackedBarChart } from '../components/charts/StackedBarChart';
-import { TrendingUp, CheckCircle, XCircle, DollarSign, Clock, Calendar } from 'lucide-react';
+import { GlassCard } from '../components/GlassCard';
+import { ApexTechnicianRadar } from '../components/ApexTechnicianRadar';
+import { ApexKpiPolarArea } from '../components/ApexKpiPolarArea';
+import { EnhancedButton } from '../components/EnhancedButton';
+import {
+  DashboardPeriod,
+  buildKpiInsights,
+  buildKpiMetrics,
+  calculateComparison,
+  filterOrdersByPeriod,
+  getPeriodLabel,
+  getPeriodStart,
+} from '../lib/kpi';
+import { exportToKpiCSV, exportToKpi1C, exportToKpiPDF } from '../utils/export';
+import { useToastContext } from '../contexts/ToastContext';
 
-interface ServiceOrder {
-  id: string;
-  status: string;
-  priority: string;
-  device_type: string;
-  received_date: string;
-  completed_date: string | null;
-  final_cost: number | null;
-  estimated_cost: number | null;
-  issue_description: string;
-  assigned_to: string | null;
+const PERIODS: DashboardPeriod[] = ['7', '30', '90', '365'];
+
+function formatCurrency(value: number) {
+  return `${Math.round(value).toLocaleString('ru-RU')} ₽`;
 }
 
-interface Technician {
-  id: string;
-  full_name: string;
+function formatHours(value: number) {
+  return `${value.toFixed(1)} ч`;
 }
 
-interface KPIMetric {
-  metric_date: string;
-  total_orders: number;
-  completed_orders: number;
-  cancelled_orders: number;
-  revenue: number;
-  avg_completion_time_hours: number;
-  customer_satisfaction: number;
+function formatMetricValue(value: number, unit: string) {
+  if (unit === '₽' || unit === 'RUB') return formatCurrency(value);
+  if (unit === 'USD' || unit === '$') return `$${Math.round(value).toLocaleString('en-US')}`;
+  if (unit === 'EUR' || unit === '€') return `€${Math.round(value).toLocaleString('de-DE')}`;
+  if (unit === 'часы') return formatHours(value);
+  if (unit === '%') return `${value.toFixed(1)}%`;
+  if (unit === 'балла') return value.toFixed(1);
+  return `${Math.round(value).toLocaleString('ru-RU')}`;
 }
 
-type PeriodType = '7' | '30' | '90' | '365';
+function getKpiStatusBadge(status: 'good' | 'warning' | 'critical') {
+  if (status === 'good')
+    return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300';
+  if (status === 'warning')
+    return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300';
+  return 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300';
+}
 
 export function DashboardPage() {
+  const { success } = useToastContext();
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
+  const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
+  const [revenuePlan, setRevenuePlan] = useState<RevenuePlanRecord[]>([]);
+  const [kpiTargets, setKpiTargets] = useState<KpiTarget[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState<PeriodType>('7');
+  const [period, setPeriod] = useState<DashboardPeriod>(() => {
+    const saved = localStorage.getItem('dashboardPeriod');
+    return (saved && ['7','30','90','365'].includes(saved)) ? (saved as DashboardPeriod) : '30';
+  });
 
-  const loadData = useCallback(async () => {
+  useEffect(() => {
+    void loadData();
+  }, []);
+
+  const loadData = async () => {
     try {
       setLoading(true);
-      const [ordersData, techniciansData] = await Promise.all([
+      const currentYear = new Date().getFullYear();
+      const [ordersData, feedbackData, revenuePlanData, targetsData, techniciansData] = await Promise.all([
         api.getOrders(),
-        api.getTechnicians(),
+        api.getAllFeedbacks().catch(() => []),
+        api.getRevenuePlan(currentYear).catch(() => []),
+        api.getKpiTargets().catch(() => []),
+        api.getTechnicians().catch(() => []),
       ]);
+
       setOrders(ordersData || []);
+      setFeedbacks(feedbackData || []);
+      setRevenuePlan(revenuePlanData || []);
+      setKpiTargets(targetsData || []);
       setTechnicians(techniciansData || []);
     } catch (error) {
-      console.error('Error loading data:', error);
+      console.error('Error loading dashboard data:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const dashboardData = useMemo(() => {
+    const currentOrders = filterOrdersByPeriod(orders, period);
 
-  // Перезагружаем данные при изменении периода
-  useEffect(() => {
-    // Данные уже загружены, просто пересчитываем метрики
-  }, [period, orders]);
+    const previousEnd = new Date(getPeriodStart(period, new Date()).getTime() - 1);
+    const previousBase = new Date(previousEnd);
+    const previousStart = getPeriodStart(period, previousBase);
+    const previousOrders = orders.filter((order) => {
+      const date = new Date(order.received_date);
+      return date >= previousStart && date <= previousEnd;
+    });
+
+    const currentCompleted = currentOrders.filter((order) => order.status === 'completed');
+    const previousCompleted = previousOrders.filter((order) => order.status === 'completed');
+
+    const currentRevenue = currentCompleted.reduce(
+      (sum, order) => sum + Number(order.final_cost || order.estimated_cost || 0),
+      0,
+    );
+    const previousRevenue = previousCompleted.reduce(
+      (sum, order) => sum + Number(order.final_cost || order.estimated_cost || 0),
+      0,
+    );
+
+    const inProgress = currentOrders.filter((o) => o.status === 'in_progress').length;
+    const pendingOrders = currentOrders.filter((o) => o.status === 'pending').length;
+
+    const avgCompletionHours =
+      currentCompleted.length > 0
+        ? currentCompleted.reduce((sum, order) => {
+            if (!order.completed_date) return sum;
+            return (
+              sum +
+              (new Date(order.completed_date).getTime() - new Date(order.received_date).getTime()) /
+                (1000 * 60 * 60)
+            );
+          }, 0) / currentCompleted.length
+        : 0;
+
+    const kpis = buildKpiMetrics({ orders, feedbacks, period, revenuePlan, kpiTargets, technicians });
+    const insights = buildKpiInsights(kpis);
+
+    const slaOrders = currentOrders.filter((order) => order.sla_status);
+    const slaOnTrack = slaOrders.filter((order) => order.sla_status === 'on_track').length;
+    const slaAtRisk = slaOrders.filter((order) => order.sla_status === 'at_risk').length;
+    const slaOverdue = slaOrders.filter((order) => order.sla_status === 'overdue').length;
+
+    const technicianMap = currentOrders.reduce<
+      Record<string, {
+        name: string;
+        total: number;
+        completed: number;
+        revenue: number;
+        slaCompliant: number;
+        slaTotal: number;
+        sumHours: number;
+      }>
+    >((acc, order) => {
+      const key = order.assigned_to || 'unassigned';
+      if (!acc[key]) {
+        acc[key] = {
+          name: order.technician_name || 'Не назначен',
+          total: 0, completed: 0, revenue: 0,
+          slaCompliant: 0, slaTotal: 0, sumHours: 0,
+        };
+      }
+      acc[key].total += 1;
+      if (order.status === 'completed') {
+        acc[key].completed += 1;
+        acc[key].revenue += Number(order.final_cost || order.estimated_cost || 0);
+        if (order.completed_date) {
+          acc[key].sumHours +=
+            (new Date(order.completed_date).getTime() - new Date(order.received_date).getTime()) /
+            (1000 * 60 * 60);
+        }
+      }
+      if (order.sla_status) {
+        acc[key].slaTotal += 1;
+        if (order.sla_status !== 'overdue') acc[key].slaCompliant += 1;
+      }
+      return acc;
+    }, {});
+
+    const techFeedbacksMap: Record<string, { sum: number; count: number }> = {};
+    feedbacks.forEach((f) => {
+      const id = f.technician_id || 'unassigned';
+      if (!techFeedbacksMap[id]) techFeedbacksMap[id] = { sum: 0, count: 0 };
+      techFeedbacksMap[id].sum += Number(f.rating || 0);
+      techFeedbacksMap[id].count += 1;
+    });
+
+    const topTechnicians = Object.entries(technicianMap)
+      .filter(([, t]) => t.name !== 'Не назначен')
+      .map(([id, t]) => {
+        const fb = techFeedbacksMap[id];
+        return {
+          ...t,
+          slaPct: t.slaTotal > 0 ? (t.slaCompliant / t.slaTotal) * 100 : 100,
+          avgHours: t.completed > 0 ? t.sumHours / t.completed : 0,
+          completionRate: t.total > 0 ? (t.completed / t.total) * 100 : 0,
+          avgRating: fb ? fb.sum / fb.count : 0,
+        };
+      })
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 6);
+
+    const statusDonutData = [
+      { label: 'Завершено', value: currentOrders.filter((o) => o.status === 'completed').length, color: '#10b981' },
+      { label: 'В работе', value: inProgress, color: '#0ea5e9' },
+      { label: 'Ожидает', value: pendingOrders, color: '#f59e0b' },
+      { label: 'Отменено', value: currentOrders.filter((o) => o.status === 'cancelled').length, color: '#ef4444' },
+    ].filter((item) => item.value > 0);
+
+    const healthScore = kpis.length > 0
+      ? Math.round(kpis.reduce((s, k) => s + (k.status === 'good' ? 100 : k.status === 'warning' ? 55 : 15), 0) / kpis.length)
+      : 0;
+
+    const techCount = Object.keys(technicianMap).length;
+
+    return {
+      currentOrders,
+      currentCompleted,
+      currentRevenue,
+      inProgress,
+      pendingOrders,
+      avgCompletionHours,
+      kpis,
+      insights,
+      slaOnTrack, slaAtRisk, slaOverdue,
+      topTechnicians,
+      statusDonutData,
+      healthScore,
+      techCount,
+      heatmapData: (() => {
+        const map: Record<string, number> = {};
+        currentCompleted.forEach((o) => {
+          const d = new Date(o.completed_date || o.received_date).toISOString().slice(0, 10);
+          map[d] = (map[d] || 0) + Number(o.final_cost || o.estimated_cost || 0);
+        });
+        return Object.entries(map).map(([date, value]) => ({ date, value: Math.round(value) }));
+      })(),
+      comparisons: {
+        orders: calculateComparison(currentOrders.length, previousOrders.length),
+        revenue: calculateComparison(currentRevenue, previousRevenue),
+        completed: calculateComparison(currentCompleted.length, previousCompleted.length),
+      },
+      polarData: kpis.map((m) => ({
+        label: m.name,
+        value: m.plan > 0 ? Math.min(Math.abs((m.fact / m.plan) * 100), 100) : 0,
+        status: m.status,
+      })),
+    };
+  }, [orders, feedbacks, revenuePlan, period, kpiTargets, technicians]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-[24rem] items-center justify-center">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[color:var(--accent)]/30 border-t-[color:var(--accent)]" />
       </div>
     );
   }
 
-  // Фильтруем заказы по периоду
-  const getFilteredOrders = () => {
-    const now = new Date();
-    now.setHours(23, 59, 59, 999);
-    const daysAgo = new Date();
-    daysAgo.setHours(0, 0, 0, 0);
-    
-    switch (period) {
-      case '7': daysAgo.setDate(now.getDate() - 7); break;
-      case '30': daysAgo.setDate(now.getDate() - 30); break;
-      case '90': daysAgo.setDate(now.getDate() - 90); break;
-      case '365': daysAgo.setDate(now.getDate() - 365); break;
-    }
-    
-    return orders.filter(order => {
-      const orderDate = new Date(order.received_date);
-      orderDate.setHours(0, 0, 0, 0);
-      return orderDate >= daysAgo && orderDate <= now;
-    });
-  };
-
-  const filteredOrders = getFilteredOrders();
-
-  // Рассчитываем актуальные метрики на основе ВСЕХ заказов (не только за период)
-  const totalOrders = orders.length;
-  const completedOrders = orders.filter(o => o.status === 'completed').length;
-  const cancelledOrders = orders.filter(o => o.status === 'cancelled').length;
-  const inProgressOrders = orders.filter(o => o.status === 'in_progress').length;
-  const pendingOrders = orders.filter(o => o.status === 'pending').length;
-
-  const totalRevenue = orders
-    .filter(o => o.status === 'completed')
-    .reduce((sum, o) => sum + Number(o.final_cost || o.estimated_cost || 0), 0);
-
-  // Среднее время выполнения
-  const completedWithDate = orders.filter(o => 
-    o.status === 'completed' && o.completed_date && o.received_date
-  );
-  const avgCompletionTime = completedWithDate.length > 0
-    ? completedWithDate.reduce((sum, o) => {
-        const start = new Date(o.received_date);
-        const end = new Date(o.completed_date!);
-        const hours = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-        return sum + hours;
-      }, 0) / completedWithDate.length
-    : 0;
-
-  // Распределение по статусам (DonutChart) - используем ВСЕ заказы для диаграммы
-  const allCompletedOrders = orders.filter(o => o.status === 'completed').length;
-  const allInProgressOrders = orders.filter(o => o.status === 'in_progress').length;
-  const allPendingOrders = orders.filter(o => o.status === 'pending').length;
-  const allCancelledOrders = orders.filter(o => o.status === 'cancelled').length;
-  const allTotalOrders = orders.length;
-
-  const orderStatusData = [
-    { label: 'Завершено', value: allCompletedOrders, color: '#10b981' },
-    { label: 'В работе', value: allInProgressOrders, color: '#3b82f6' },
-    { label: 'Ожидает', value: allPendingOrders, color: '#f59e0b' },
-    { label: 'Отменено', value: allCancelledOrders, color: '#ef4444' },
-  ].filter(item => item.value > 0);
-
-  // Распределение по типам устройств (PieChart) - используем ВСЕ заказы
-  const deviceTypeCounts: Record<string, number> = {};
-  orders.forEach(order => {
-    const type = order.device_type || 'other';
-    deviceTypeCounts[type] = (deviceTypeCounts[type] || 0) + 1;
-  });
-
-  const deviceTypeLabels: Record<string, string> = {
-    computer: 'Компьютер',
-    laptop: 'Ноутбук',
-    household_appliance: 'Бытовая техника',
-    phone: 'Телефон',
-    other: 'Прочее',
-  };
-
-  const deviceTypeData = Object.entries(deviceTypeCounts)
-    .map(([type, count]) => ({
-      label: deviceTypeLabels[type] || type,
-      value: count,
-      color: type === 'computer' ? '#3b82f6' : 
-             type === 'laptop' ? '#10b981' : 
-             type === 'household_appliance' ? '#f59e0b' : 
-             type === 'phone' ? '#ef4444' : '#8b5cf6',
-    }))
-    .filter(item => item.value > 0);
-
-  // Динамика заказов по дням (LineChart)
-  const ordersByDate: Record<string, number> = {};
-  filteredOrders.forEach(order => {
-    const date = new Date(order.received_date).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-    ordersByDate[date] = (ordersByDate[date] || 0) + 1;
-  });
-
-  const ordersData = Object.entries(ordersByDate)
-    .sort(([a], [b]) => {
-      const dateA = new Date(a.split('.').reverse().join('-'));
-      const dateB = new Date(b.split('.').reverse().join('-'));
-      return dateA.getTime() - dateB.getTime();
-    })
-    .map(([label, value]) => ({ label, value }));
-
-  // Динамика выручки по дням (BarChart)
-  const revenueByDate: Record<string, number> = {};
-  filteredOrders
-    .filter(o => o.status === 'completed')
-    .forEach(order => {
-      const date = new Date(order.received_date).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-      const revenue = Number(order.final_cost || order.estimated_cost || 0);
-      revenueByDate[date] = (revenueByDate[date] || 0) + revenue;
-    });
-
-  const revenueData = Object.entries(revenueByDate)
-    .sort(([a], [b]) => {
-      const dateA = new Date(a.split('.').reverse().join('-'));
-      const dateB = new Date(b.split('.').reverse().join('-'));
-      return dateA.getTime() - dateB.getTime();
-    })
-    .map(([label, value]) => ({ label, value }));
-
-  // Расчет трендов (сравнение с предыдущим периодом)
-  const getPreviousPeriodOrders = () => {
-    const now = new Date();
-    now.setHours(23, 59, 59, 999);
-    const periodEnd = new Date();
-    periodEnd.setHours(0, 0, 0, 0);
-    const periodStart = new Date();
-    periodStart.setHours(0, 0, 0, 0);
-    
-    switch (period) {
-      case '7':
-        periodEnd.setDate(now.getDate() - 7);
-        periodStart.setDate(now.getDate() - 14);
-        break;
-      case '30':
-        periodEnd.setDate(now.getDate() - 30);
-        periodStart.setDate(now.getDate() - 60);
-        break;
-      case '90':
-        periodEnd.setDate(now.getDate() - 90);
-        periodStart.setDate(now.getDate() - 180);
-        break;
-      case '365':
-        periodEnd.setDate(now.getDate() - 365);
-        periodStart.setDate(now.getDate() - 730);
-        break;
-    }
-    
-    return orders.filter(order => {
-      const orderDate = new Date(order.received_date);
-      orderDate.setHours(0, 0, 0, 0);
-      return orderDate >= periodStart && orderDate < periodEnd;
-    });
-  };
-
-  const previousOrders = getPreviousPeriodOrders();
-  const previousTotal = previousOrders.length;
-  const previousCompleted = previousOrders.filter(o => o.status === 'completed').length;
-  const previousInProgress = previousOrders.filter(o => o.status === 'in_progress').length;
-  const previousCancelled = previousOrders.filter(o => o.status === 'cancelled').length;
-  const previousRevenue = previousOrders
-    .filter(o => o.status === 'completed')
-    .reduce((sum, o) => sum + Number(o.final_cost || o.estimated_cost || 0), 0);
-  
-  const previousCompletedWithDate = previousOrders.filter(o => 
-    o.status === 'completed' && o.completed_date && o.received_date
-  );
-  const previousAvgTime = previousCompletedWithDate.length > 0
-    ? previousCompletedWithDate.reduce((sum, o) => {
-        const start = new Date(o.received_date);
-        const end = new Date(o.completed_date!);
-        const hours = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-        return sum + hours;
-      }, 0) / previousCompletedWithDate.length
-    : 0;
-
-  const totalOrdersTrend = previousTotal > 0 
-    ? ((totalOrders - previousTotal) / previousTotal) * 100 
-    : (totalOrders > 0 ? 100 : 0);
-  const completedTrend = previousCompleted > 0 
-    ? ((completedOrders - previousCompleted) / previousCompleted) * 100 
-    : (completedOrders > 0 ? 100 : 0);
-  const revenueTrend = previousRevenue > 0 
-    ? ((totalRevenue - previousRevenue) / previousRevenue) * 100 
-    : (totalRevenue > 0 ? 100 : 0);
-  const avgTimeTrend = previousAvgTime > 0
-    ? ((avgCompletionTime - previousAvgTime) / previousAvgTime) * 100
-    : 0;
-  const inProgressTrend = previousInProgress > 0
-    ? ((inProgressOrders - previousInProgress) / previousInProgress) * 100
-    : (inProgressOrders > 0 ? 100 : 0);
-  const cancelledTrend = previousCancelled > 0
-    ? ((cancelledOrders - previousCancelled) / previousCancelled) * 100
-    : (cancelledOrders > 0 ? 100 : 0);
-
-  // Распределение по приоритетам - используем ВСЕ заказы
-  const priorityCounts: Record<string, number> = {};
-  orders.forEach(order => {
-    const priority = order.priority || 'normal';
-    priorityCounts[priority] = (priorityCounts[priority] || 0) + 1;
-  });
-
-  const priorityColors: Record<string, string> = {
-    low: '#6b7280',
-    normal: '#3b82f6',
-    high: '#f59e0b',
-    urgent: '#ef4444',
-  };
-
-  const priorityLabels: Record<string, string> = {
-    low: 'Низкий',
-    normal: 'Обычный',
-    high: 'Высокий',
-    urgent: 'Срочный',
-  };
-
-  const priorityData = Object.entries(priorityCounts)
-    .map(([priority, count]) => ({
-      label: priorityLabels[priority] || priority,
-      value: count,
-      color: priorityColors[priority] || '#6b7280',
-    }))
-    .filter(item => item.value > 0);
-
-  // Выручка по типам устройств - используем ВСЕ заказы и показываем все типы
-  const revenueByDevice: Record<string, number> = {};
-  
-  // Инициализируем все типы устройств нулями
-  Object.keys(deviceTypeLabels).forEach(type => {
-    revenueByDevice[type] = 0;
-  });
-  
-  // Рассчитываем выручку для каждого типа
-  orders
-    .filter(o => o.status === 'completed')
-    .forEach(order => {
-      const type = order.device_type || 'other';
-      const revenue = Number(order.final_cost || order.estimated_cost || 0);
-      revenueByDevice[type] = (revenueByDevice[type] || 0) + revenue;
-    });
-
-  // Показываем все типы устройств, даже если выручка 0
-  const revenueByDeviceData = Object.entries(deviceTypeLabels)
-    .map(([type, label]) => ({
-      label: label,
-      value: Math.round(revenueByDevice[type] || 0),
-    }))
-    .sort((a, b) => b.value - a.value); // Сортируем по убыванию выручки
-
-  // Статистика по техникам (используем все заказы, не только отфильтрованные)
-  const technicianStats = technicians.map((tech) => {
-    const techOrders = orders.filter((order) => order.assigned_to === tech.id);
-    const completedOrders = techOrders.filter((order) => order.status === 'completed');
-    const totalRevenue = completedOrders.reduce(
-      (sum, order) => sum + Number(order.final_cost || order.estimated_cost || 0),
-      0
-    );
-    const avgCompletionTime = completedOrders.length > 0
-      ? completedOrders.reduce((sum, order) => {
-          if (order.completed_date && order.received_date) {
-            const start = new Date(order.received_date);
-            const end = new Date(order.completed_date);
-            const hours = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
-            return sum + hours;
-          }
-          return sum;
-        }, 0) / completedOrders.length
-      : 0;
-
-    return {
-      id: tech.id,
-      name: tech.full_name,
-      totalOrders: techOrders.length,
-      completedOrders: completedOrders.length,
-      revenue: totalRevenue,
-      avgTime: avgCompletionTime,
-      completionRate: techOrders.length > 0 
-        ? (completedOrders.length / techOrders.length) * 100 
-        : 0,
-    };
-  }).sort((a, b) => {
-    // Сначала сортируем по проценту выполнения (100% сначала)
-    if (a.completionRate === 100 && b.completionRate !== 100) return -1;
-    if (a.completionRate !== 100 && b.completionRate === 100) return 1;
-    // Если оба 100% или оба не 100%, сортируем по количеству заказов
-    return b.totalOrders - a.totalOrders;
-  });
-
-  // Топ-5 проблем - просто первые 5 описаний проблем из ВСЕХ заказов, отсортированных по дате
-  const topIssues = orders
-    .sort((a, b) => new Date(a.received_date).getTime() - new Date(b.received_date).getTime())
-    .slice(0, 5)
-    .map((order, index) => ({
-      label: order.issue_description.length > 50 
-        ? order.issue_description.substring(0, 50) + '...' 
-        : order.issue_description,
-      value: index + 1,
-      fullDescription: order.issue_description,
-    }));
-
-  const periodLabels: Record<PeriodType, string> = {
-    '7': '7 дней',
-    '30': '30 дней',
-    '90': '90 дней',
-    '365': 'Год',
-  };
-
   return (
-    <div className="p-4 md:p-8">
-      <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-8 p-6">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Дашборд KPI</h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-1">Обзор ключевых показателей эффективности и аналитика</p>
+          <h1 className="ui-page-title">Дашборд KPI</h1>
+          <p className="ui-page-subtitle max-w-3xl">
+            Исполнительная панель ключевых показателей сервисного центра
+          </p>
         </div>
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-2">
-            <Calendar className="w-5 h-5 text-gray-400 dark:text-gray-500" />
-            <select
-              value={period}
-              onChange={(e) => {
-                setPeriod(e.target.value as PeriodType);
-              }}
-              className="border-0 focus:ring-0 text-sm font-medium text-gray-700 dark:text-gray-300 bg-transparent cursor-pointer"
+
+        <div className="flex flex-wrap items-center gap-2">
+          {PERIODS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => { setPeriod(item); localStorage.setItem('dashboardPeriod', item); }}
+              className={period === item ? 'ui-chip-active' : 'ui-chip'}
             >
-              <option value="7">7 дней</option>
-              <option value="30">30 дней</option>
-              <option value="90">90 дней</option>
-              <option value="365">Год</option>
-            </select>
-          </div>
+              {getPeriodLabel(item)}
+            </button>
+          ))}
+          <EnhancedButton type="button" variant="secondary" icon={RefreshCw} onClick={() => void loadData()}>Обновить</EnhancedButton>
+          <EnhancedButton type="button" variant="success" icon={Download} onClick={() => { exportToKpiCSV({ kpis: dashboardData.kpis, currentRevenue: dashboardData.currentRevenue, currentCompletedCount: dashboardData.currentCompleted.length, slaOnTrack: dashboardData.slaOnTrack, slaAtRisk: dashboardData.slaAtRisk, slaOverdue: dashboardData.slaOverdue, insights: dashboardData.insights, comparisons: dashboardData.comparisons, }); success('Экспорт CSV выполнен.'); }}>CSV</EnhancedButton>
+          <EnhancedButton type="button" variant="danger" icon={Download} onClick={() => { exportToKpiPDF({ kpis: dashboardData.kpis, currentRevenue: dashboardData.currentRevenue, currentCompletedCount: dashboardData.currentCompleted.length, slaOnTrack: dashboardData.slaOnTrack, slaAtRisk: dashboardData.slaAtRisk, slaOverdue: dashboardData.slaOverdue, insights: dashboardData.insights, comparisons: dashboardData.comparisons, }, period); success('Экспорт PDF выполнен.'); }}>PDF</EnhancedButton>
+          <EnhancedButton type="button" variant="primary" icon={Download} onClick={() => { exportToKpi1C({ kpis: dashboardData.kpis, currentRevenue: dashboardData.currentRevenue, currentCompletedCount: dashboardData.currentCompleted.length, slaOnTrack: dashboardData.slaOnTrack, slaAtRisk: dashboardData.slaAtRisk, slaOverdue: dashboardData.slaOverdue, insights: dashboardData.insights, comparisons: dashboardData.comparisons, }); success('Экспорт 1С выполнен.'); }}>1С</EnhancedButton>
         </div>
-      </div>
+      </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-        <MetricCard
-          title="Всего заказов"
-          value={totalOrders}
-          icon={TrendingUp}
-          trend={{ value: totalOrdersTrend, isPositive: totalOrdersTrend >= 0 }}
-          color="blue"
-        />
-        <MetricCard
-          title="Завершено"
-          value={completedOrders}
-          icon={CheckCircle}
-          trend={{ value: completedTrend, isPositive: completedTrend >= 0 }}
-          color="green"
-        />
-        <MetricCard
-          title="Выручка"
-          value={`${totalRevenue.toLocaleString('ru-RU')} ₽`}
-          icon={DollarSign}
-          trend={{ value: revenueTrend, isPositive: revenueTrend >= 0 }}
-          color="teal"
-        />
-        <MetricCard
-          title="Среднее время выполнения"
-          value={`${avgCompletionTime.toFixed(1)} ч`}
-          icon={Clock}
-          trend={{ value: avgTimeTrend, isPositive: avgTimeTrend <= 0 }}
-          color="orange"
-        />
-        <MetricCard
-          title="В работе"
-          value={inProgressOrders}
-          icon={TrendingUp}
-          trend={{ value: inProgressTrend, isPositive: inProgressTrend >= 0 }}
-          color="purple"
-        />
-        <MetricCard
-          title="Отменено"
-          value={cancelledOrders}
-          icon={XCircle}
-          trend={{ value: cancelledTrend, isPositive: cancelledTrend <= 0 }}
-          color="red"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 mb-6 md:mb-8">
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Статус заказов</h3>
-          <div className="flex justify-center">
-            {orderStatusData.length > 0 ? (
-            <DonutChart
-              data={orderStatusData}
-              size={240}
-              centerLabel="Всего"
-                centerValue={allTotalOrders.toString()}
-            />
+      <section className="grid gap-4 xl:grid-cols-[0.8fr_1.2fr]">
+        <GlassCard className="p-6 flex flex-col">
+          <div className="mb-4 flex items-center gap-2">
+            <Users className="h-5 w-5 text-[color:var(--accent)]" />
+            <h2 className="ui-section-title">Радар KPI сотрудников</h2>
+          </div>
+          <div className="flex-1 flex items-center justify-center">
+            {dashboardData.topTechnicians.length > 0 ? (
+              <ApexTechnicianRadar technicians={dashboardData.topTechnicians} />
             ) : (
-              <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-                Нет данных
-              </div>
+              <div className="ui-empty-state">Нет данных по сотрудникам за период.</div>
             )}
           </div>
-        </div>
+        </GlassCard>
 
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Приоритеты заказов</h3>
-          <div className="flex justify-center">
-            {priorityData.length > 0 ? (
-              <DonutChart
-                data={priorityData}
-                size={240}
-                centerLabel="Всего"
-                centerValue={orders.length.toString()}
-              />
-            ) : (
-              <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-                Нет данных
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 mb-6 md:mb-8">
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Типы устройств</h3>
-          <div className="flex justify-center">
-            {deviceTypeData.length > 0 ? (
-              <PieChart data={deviceTypeData} size={240} />
-            ) : (
-              <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-                Нет данных
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Выручка по типам устройств (₽)</h3>
-          {revenueByDeviceData.length > 0 ? (
-            <StackedBarChart data={revenueByDeviceData} height={250} />
-          ) : (
-            <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-              Нет данных
+        <GlassCard className="p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="ui-label">План и факт</p>
+              <h2 className="ui-section-title mt-2">5 ключевых KPI периода</h2>
+              <p className="ui-helper mt-2">
+                Для каждого показателя показаны целевое значение, фактический результат и отклонение от плана.
+              </p>
             </div>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6 mb-6 md:mb-8">
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            Динамика заказов ({periodLabels[period]})
-          </h3>
-          {ordersData.length > 0 ? (
-            <BarChart data={ordersData} height={250} color="#3b82f6" />
-          ) : (
-            <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-              Нет данных
-            </div>
-          )}
-        </div>
-
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            Динамика выручки ({periodLabels[period]})
-          </h3>
-          {revenueData.length > 0 ? (
-            <BarChart data={revenueData} height={250} color="#10b981" />
-          ) : (
-            <div className="flex items-center justify-center h-60 text-gray-400 dark:text-gray-500">
-              Нет данных
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Статистика по техникам */}
-      {technicianStats.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6 mb-6 md:mb-8">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Статистика по техникам</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-                <tr>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Техник</th>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Всего заказов</th>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Завершено</th>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Выручка</th>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Среднее время</th>
-                  <th className="px-2 md:px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">% выполнения</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {technicianStats.map((stat) => (
-                  <tr key={stat.id} className="hover:bg-gray-50 dark:hover:bg-gray-700">
-                    <td className="px-2 md:px-4 py-3 text-sm font-medium text-gray-900 dark:text-white">{stat.name}</td>
-                    <td className="px-2 md:px-4 py-3 text-sm text-gray-600 dark:text-gray-300">{stat.totalOrders}</td>
-                    <td className="px-2 md:px-4 py-3 text-sm text-gray-600 dark:text-gray-300">{stat.completedOrders}</td>
-                    <td className="px-2 md:px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
-                      {stat.revenue.toLocaleString('ru-RU')} ₽
-                    </td>
-                    <td className="px-2 md:px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
-                      {stat.avgTime > 0 ? `${stat.avgTime.toFixed(1)} ч` : '-'}
-                    </td>
-                    <td className="px-2 md:px-4 py-3 text-sm">
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                          <div
-                            className="bg-blue-600 h-2 rounded-full"
-                            style={{ width: `${stat.completionRate}%` }}
-                          />
-                        </div>
-                        <span className="text-gray-600 dark:text-gray-300 w-12 text-right">
-                          {stat.completionRate.toFixed(0)}%
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <TrendingUp className="h-5 w-5 text-[color:var(--accent)]" />
           </div>
-        </div>
-      )}
 
-      {/* Топ проблем */}
-      {topIssues.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 md:p-6">
-          <h3 className="text-base md:text-lg font-semibold text-gray-900 dark:text-white mb-4">Топ-5 проблем (по дате поступления)</h3>
-          <div className="space-y-3">
-            {topIssues.map((issue, index) => (
-              <div key={index} className="flex items-center gap-4">
-                <div className="flex items-center justify-center w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-300 font-semibold">
-                  {index + 1}
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-sm font-medium text-gray-900 dark:text-white" title={issue.fullDescription}>
-                      {issue.label}
+          <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {dashboardData.kpis.map((kpi) => {
+              const progress = kpi.plan > 0 ? Math.min(Math.abs((kpi.fact / kpi.plan) * 100), 140) : 0;
+              return (
+                <motion.div
+                  key={kpi.key}
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.3 }}
+                  className="rounded-[20px] border border-[color:var(--border-soft)] bg-[color:var(--bg-elevated)] p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-[color:var(--text-secondary)]">{kpi.name}</p>
+                      <p className="mt-2 text-2xl font-semibold text-[color:var(--text-primary)]">
+                        {kpi.unit === '₽'
+                          ? formatCurrency(kpi.fact)
+                          : kpi.unit === 'часы'
+                            ? formatHours(kpi.fact)
+                            : kpi.unit === '%'
+                              ? `${kpi.fact.toFixed(1)}%`
+                              : kpi.unit === 'балла'
+                                ? kpi.fact.toFixed(1)
+                                : `${Math.round(kpi.fact).toLocaleString('ru-RU')}`}
+                      </p>
+                    </div>
+                    <span className={`rounded-full px-3 py-1 text-xs font-medium ${getKpiStatusBadge(kpi.status)}`}>
+                      {kpi.status === 'good' ? 'Норма' : kpi.status === 'warning' ? 'Риск' : 'Критично'}
                     </span>
                   </div>
-                </div>
-              </div>
-            ))}
+                  <div className="mt-4 h-2 overflow-hidden rounded-full bg-[color:var(--bg-muted)]">
+                    <div
+                      className={`h-full rounded-full ${kpi.status === 'good' ? 'bg-emerald-500' : kpi.status === 'warning' ? 'bg-amber-500' : 'bg-rose-500'}`}
+                      style={{ width: `${Math.min(progress, 100)}%` }}
+                    />
+                  </div>
+                  <div className="mt-4 space-y-2 text-sm">
+                    <div className="flex items-center justify-between text-[color:var(--text-secondary)]">
+                      <span>Цель</span>
+                      <span className="font-medium text-[color:var(--text-primary)]">{formatMetricValue(kpi.plan, kpi.unit)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[color:var(--text-secondary)]">
+                      <span>Отклонение</span>
+                      <span className={kpi.status === 'good' ? 'text-emerald-600 dark:text-emerald-400' : kpi.status === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}>
+                        {kpi.deviationPercent >= 0 ? '+' : ''}{kpi.deviationPercent.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
+              );
+            })}
           </div>
-        </div>
-      )}
+        </GlassCard>
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-2">
+        <GlassCard className="p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <Activity className="h-5 w-5 text-[color:var(--accent)]" />
+            <h2 className="ui-section-title">Распределение заказов по статусам</h2>
+          </div>
+          {dashboardData.statusDonutData.length > 0 ? (
+            <DonutChart
+              data={dashboardData.statusDonutData}
+              centerValue={String(dashboardData.currentOrders.length)}
+              centerLabel="заказов"
+              size={220}
+            />
+          ) : (
+            <div className="ui-empty-state">В выбранном периоде нет заказов для анализа структуры.</div>
+          )}
+        </GlassCard>
+
+        <GlassCard className="p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <Target className="h-5 w-5 text-[color:var(--accent)]" />
+            <h2 className="ui-section-title">KPI метрики</h2>
+          </div>
+          {dashboardData.polarData.length > 0 ? (
+            <ApexKpiPolarArea data={dashboardData.polarData} />
+          ) : (
+            <div className="ui-empty-state">Нет данных для построения.</div>
+          )}
+        </GlassCard>
+      </section>
     </div>
   );
 }

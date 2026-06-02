@@ -1,15 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  Edit,
+  Info,
+  Plus,
+  Search,
+  Trash2,
+  TrendingUp,
+  User,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { Plus, Search, Filter, Edit, Trash2, Calendar, Download } from 'lucide-react';
 import { CreateOrderModal } from '../components/CreateOrderModal';
 import { EditOrderModal } from '../components/EditOrderModal';
 import { Pagination } from '../components/Pagination';
-import { exportToCSV, exportToExcel, exportToPDF, exportTo1C, ExportableOrder } from '../utils/export';
+import { exportToCSV, exportToPDF, exportTo1C, ExportableOrder } from '../utils/export';
+import { EnhancedButton } from '../components/EnhancedButton';
+import { StatusBadge } from '../components/StatusBadge';
+import {
+  EnhancedTable,
+  EnhancedTableCell,
+  EnhancedTableHeaderCell,
+  EnhancedTableRow,
+} from '../components/EnhancedTable';
+import { GlassCard } from '../components/GlassCard';
+import { useToastContext } from '../contexts/ToastContext';
 
 interface ServiceOrder {
   id: string;
   order_number: string;
+  customer_id?: string | null;
   customer_name: string;
   customer_phone: string;
   device_type: string;
@@ -23,8 +49,52 @@ interface ServiceOrder {
   estimated_cost: number | null;
   final_cost: number | null;
   technician_name: string | null;
+  technician_profile_id?: string | null;
   assigned_to: string | null;
+  due_date?: string | null;
+  sla_hours?: number | null;
+  sla_status?: 'on_track' | 'at_risk' | 'overdue' | null;
 }
+
+type QuickFilter =
+  | 'my_orders'
+  | 'overdue'
+  | 'high_priority'
+  | 'no_technician'
+  | 'needs_attention'
+  | null;
+type SortField =
+  | 'order_number'
+  | 'customer_name'
+  | 'status'
+  | 'priority'
+  | 'due_date'
+  | 'technician'
+  | 'cost'
+  | 'date'
+  | null;
+
+const deviceTypeLabels: Record<string, string> = {
+  computer: 'Компьютер',
+  laptop: 'Ноутбук',
+  household_appliance: 'Бытовая техника',
+  phone: 'Телефон',
+  other: 'Прочее',
+};
+
+const quickFilters: Array<{ id: Exclude<QuickFilter, null>; label: string; icon: typeof User }> = [
+  { id: 'my_orders', label: 'Мои заказы', icon: User },
+  { id: 'overdue', label: 'Просроченные SLA', icon: AlertCircle },
+  { id: 'high_priority', label: 'Высокий приоритет', icon: TrendingUp },
+  { id: 'no_technician', label: 'Без техника', icon: User },
+  { id: 'needs_attention', label: 'Требуют внимания', icon: AlertTriangle },
+];
+
+const getStoredItemsPerPage = (key: string) => {
+  if (typeof window === 'undefined') return 10;
+  const parsed = Number(window.localStorage.getItem(key));
+  return [10, 25, 50, 100].includes(parsed) ? parsed : 10;
+};
 
 export function OrdersPage() {
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
@@ -32,18 +102,93 @@ export function OrdersPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [technicianFilter, setTechnicianFilter] = useState('all');
+  const [slaStatusFilter, setSlaStatusFilter] = useState('all');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(25);
+  const [itemsPerPage, setItemsPerPage] = useState(() =>
+    getStoredItemsPerPage('orders-items-per-page'),
+  );
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<ServiceOrder | null>(null);
-  const { isAdmin } = useAuth();
+  const [sortField, setSortField] = useState<SortField>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [searchParams] = useSearchParams();
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>(null);
+  const [technicians, setTechnicians] = useState<Array<{ id: string; full_name: string }>>([]);
+  const { isAdmin, user } = useAuth();
+  const { success, error: showError } = useToastContext();
 
   useEffect(() => {
-    loadOrders();
+    void loadOrders();
+    void loadTechnicians();
+
+    const search = searchParams.get('search');
+    const status = searchParams.get('status');
+    const sla = searchParams.get('sla');
+    const priority = searchParams.get('priority');
+    const quick = searchParams.get('quick') as QuickFilter;
+    const orderId = searchParams.get('orderId');
+    const customerId = searchParams.get('customerId');
+
+    if (search !== null) setSearchTerm(search);
+    if (status !== null) setStatusFilter(status);
+    if (sla !== null) setSlaStatusFilter(sla);
+    if (priority !== null) setPriorityFilter(priority);
+    if (quick !== null) setQuickFilter(quick);
+    if (searchParams.has('date')) setDateFilter(searchParams.get('date') || 'all');
+    if (searchParams.has('technician'))
+      setTechnicianFilter(searchParams.get('technician') || 'all');
+
+    if (orderId) {
+      setTimeout(() => {
+        const match = orders.find(
+          (order) => order.id === orderId || order.order_number === orderId,
+        );
+        if (match) {
+          setSelectedOrder(match);
+          setIsEditModalOpen(true);
+        }
+      }, 0);
+    }
+
+    if (customerId && search === null) {
+      setTimeout(() => {
+        const relatedOrder = orders.find((order) => order.customer_id === customerId);
+        if (relatedOrder) {
+          setSearchTerm(relatedOrder.customer_name);
+        }
+      }, 0);
+    }
   }, []);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchTerm,
+    statusFilter,
+    dateFilter,
+    priorityFilter,
+    technicianFilter,
+    slaStatusFilter,
+    quickFilter,
+  ]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('orders-items-per-page', String(itemsPerPage));
+    }
+  }, [itemsPerPage]);
+
+  const loadTechnicians = async () => {
+    try {
+      const data = await api.getTechnicians();
+      setTechnicians(data || []);
+    } catch (error) {
+      console.error('Error loading technicians:', error);
+    }
+  };
 
   const loadOrders = async () => {
     try {
@@ -56,377 +201,668 @@ export function OrdersPage() {
     }
   };
 
-  const filteredOrders = orders.filter((order) => {
-    const matchesSearch =
-      order.order_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer_phone.includes(searchTerm);
-    const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
-    
-    // Фильтр по дате
-    let matchesDate = true;
-    if (dateFilter !== 'all') {
-      const orderDate = new Date(order.received_date);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      
-      switch (dateFilter) {
-        case 'today':
-          matchesDate = orderDate.toDateString() === today.toDateString();
-          break;
-        case 'week':
-          const weekAgo = new Date(today);
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          matchesDate = orderDate >= weekAgo;
-          break;
-        case 'month':
-          const monthAgo = new Date(today);
-          monthAgo.setMonth(monthAgo.getMonth() - 1);
-          matchesDate = orderDate >= monthAgo;
-          break;
-        case 'custom':
-          if (customStartDate && customEndDate) {
-            const start = new Date(customStartDate);
-            const end = new Date(customEndDate);
-            end.setHours(23, 59, 59, 999);
-            matchesDate = orderDate >= start && orderDate <= end;
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      const matchesSearch =
+        order.order_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        order.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        order.customer_phone.includes(searchTerm);
+      const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
+      const matchesPriority = priorityFilter === 'all' || order.priority === priorityFilter;
+      const matchesTechnician =
+        technicianFilter === 'all'
+          ? true
+          : technicianFilter === 'none'
+            ? !order.assigned_to
+            : order.assigned_to === technicianFilter;
+      const matchesSlaStatus =
+        slaStatusFilter === 'all' ? true : order.sla_status === slaStatusFilter;
+
+      let matchesDate = true;
+      if (dateFilter !== 'all') {
+        const orderDate = new Date(order.received_date);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        switch (dateFilter) {
+          case 'today':
+            matchesDate = orderDate.toDateString() === today.toDateString();
+            break;
+          case 'week': {
+            const weekAgo = new Date(today);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            matchesDate = orderDate >= weekAgo;
+            break;
           }
+          case 'month': {
+            const monthAgo = new Date(today);
+            monthAgo.setMonth(monthAgo.getMonth() - 1);
+            matchesDate = orderDate >= monthAgo;
+            break;
+          }
+        }
+      }
+
+      let matchesQuickFilter = true;
+      switch (quickFilter) {
+        case 'my_orders':
+          matchesQuickFilter = order.technician_profile_id === user?.id;
+          break;
+        case 'overdue':
+          matchesQuickFilter = order.sla_status === 'overdue';
+          break;
+        case 'high_priority':
+          matchesQuickFilter = order.priority === 'high' || order.priority === 'urgent';
+          break;
+        case 'no_technician':
+          matchesQuickFilter = !order.assigned_to;
+          break;
+        case 'needs_attention':
+          matchesQuickFilter = order.sla_status === 'at_risk' || order.sla_status === 'overdue';
           break;
       }
-    }
-    
-    return matchesSearch && matchesStatus && matchesDate;
-  });
 
-  // Пагинация
-  const totalPages = Math.ceil(filteredOrders.length / itemsPerPage);
-  const paginatedOrders = filteredOrders.slice(
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesDate &&
+        matchesPriority &&
+        matchesTechnician &&
+        matchesSlaStatus &&
+        matchesQuickFilter
+      );
+    });
+  }, [
+    orders,
+    searchTerm,
+    statusFilter,
+    dateFilter,
+    priorityFilter,
+    technicianFilter,
+    slaStatusFilter,
+    quickFilter,
+    user?.id,
+  ]);
+
+  const sortedOrders = useMemo(() => {
+    return [...filteredOrders].sort((a, b) => {
+      if (!sortField) return 0;
+
+      let aValue: string | number = '';
+      let bValue: string | number = '';
+
+      switch (sortField) {
+        case 'order_number':
+          aValue = a.order_number;
+          bValue = b.order_number;
+          break;
+        case 'customer_name':
+          aValue = a.customer_name.toLowerCase();
+          bValue = b.customer_name.toLowerCase();
+          break;
+        case 'status':
+          aValue = a.status;
+          bValue = b.status;
+          break;
+        case 'priority': {
+          const priorityOrder = { urgent: 4, high: 3, normal: 2, low: 1 };
+          aValue = priorityOrder[a.priority as keyof typeof priorityOrder] || 0;
+          bValue = priorityOrder[b.priority as keyof typeof priorityOrder] || 0;
+          break;
+        }
+        case 'due_date':
+          aValue = a.due_date ? new Date(a.due_date).getTime() : 0;
+          bValue = b.due_date ? new Date(b.due_date).getTime() : 0;
+          break;
+        case 'technician':
+          aValue = a.technician_name || '';
+          bValue = b.technician_name || '';
+          break;
+        case 'cost':
+          aValue = a.final_cost || a.estimated_cost || 0;
+          bValue = b.final_cost || b.estimated_cost || 0;
+          break;
+        case 'date':
+          aValue = new Date(a.received_date).getTime();
+          bValue = new Date(b.received_date).getTime();
+          break;
+      }
+
+      if (aValue < bValue) return sortDirection === 'asc' ? -1 : 1;
+      if (aValue > bValue) return sortDirection === 'asc' ? 1 : -1;
+      return 0;
+    });
+  }, [filteredOrders, sortDirection, sortField]);
+
+  const filteredStats = useMemo(() => {
+    const completed = sortedOrders.filter((order) => order.status === 'completed');
+    const revenue = completed.reduce(
+      (sum, order) => sum + Number(order.final_cost || order.estimated_cost || 0),
+      0,
+    );
+    return {
+      total: sortedOrders.length,
+      inProgress: sortedOrders.filter((order) => order.status === 'in_progress').length,
+      overdue: sortedOrders.filter((order) => order.sla_status === 'overdue').length,
+      needsAttention: sortedOrders.filter(
+        (order) => order.sla_status === 'at_risk' || order.sla_status === 'overdue',
+      ).length,
+      revenue,
+      avgOrderValue: completed.length > 0 ? revenue / completed.length : 0,
+    };
+  }, [sortedOrders]);
+
+  const totalPages = Math.ceil(sortedOrders.length / itemsPerPage);
+  const paginatedOrders = sortedOrders.slice(
     (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+    currentPage * itemsPerPage,
   );
 
-  // Сброс на первую страницу при изменении фильтров
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, statusFilter, dateFilter, customStartDate, customEndDate]);
+  const handleSort = (field: Exclude<SortField, null>) => {
+    if (sortField === field) {
+      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
 
-  const statusLabels: Record<string, string> = {
-    pending: 'Ожидает',
-    in_progress: 'В работе',
-    completed: 'Завершено',
-    cancelled: 'Отменено',
+    setSortField(field);
+    setSortDirection(
+      field === 'priority' || field === 'cost' || field === 'due_date' || field === 'date'
+        ? 'desc'
+        : 'asc',
+    );
   };
 
-  const statusColors: Record<string, string> = {
-    pending: 'bg-yellow-100 text-yellow-800',
-    in_progress: 'bg-blue-100 text-blue-800',
-    completed: 'bg-green-100 text-green-800',
-    cancelled: 'bg-red-100 text-red-800',
+  const renderSortIcon = (field: Exclude<SortField, null>) => {
+    if (sortField !== field) {
+      return <ArrowUpDown className="ml-1 h-4 w-4 text-[color:var(--text-muted)]" />;
+    }
+
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="ml-1 h-4 w-4 text-[color:var(--accent)]" />
+    ) : (
+      <ArrowDown className="ml-1 h-4 w-4 text-[color:var(--accent)]" />
+    );
   };
 
-  const priorityLabels: Record<string, string> = {
-    low: 'Низкий',
-    normal: 'Обычный',
-    high: 'Высокий',
-    urgent: 'Срочный',
+  const exportOrders = (mode: 'csv' | 'pdf' | '1c') => {
+    const exportData: ExportableOrder[] = sortedOrders.map((order) => ({
+      ...order,
+      technician_name: order.technician_name || null,
+    }));
+
+    if (mode === 'csv') {
+      exportToCSV(exportData, 'orders');
+      success('Экспорт в CSV выполнен');
+      return;
+    }
+
+    if (mode === 'pdf') {
+      exportToPDF(exportData, 'orders');
+      success('Экспорт в PDF выполнен');
+      return;
+    }
+
+    exportTo1C(exportData, 'orders');
+    success('Экспорт в 1С выполнен');
   };
 
-  const deviceTypeLabels: Record<string, string> = {
-    computer: 'Компьютер',
-    laptop: 'Ноутбук',
-    household_appliance: 'Бытовая техника',
-    phone: 'Телефон',
-    other: 'Прочее',
+  const handleDeleteOrder = async (order: ServiceOrder) => {
+    if (!confirm(`Удалить заказ ${order.order_number}?`)) {
+      return;
+    }
+
+    try {
+      await api.deleteOrder(order.id);
+      success('Заказ удалён');
+      await loadOrders();
+    } catch (error: any) {
+      showError(`Ошибка при удалении: ${error.message}`);
+    }
   };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-[24rem] items-center justify-center">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[color:var(--accent)]/30 border-t-[color:var(--accent)]" />
       </div>
     );
   }
 
   return (
-    <div className="p-4 md:p-8">
-      <div className="mb-6 md:mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <>
+    <div className="space-y-8 p-6">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">Заказы</h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-1">Управление заказами на ремонт</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="relative group">
-            <button
-              onClick={() => {
-                const exportData: ExportableOrder[] = filteredOrders.map((order) => ({
-                  ...order,
-                  technician_name: (order as any).technician_name || null,
-                }));
-                exportToCSV(exportData, 'orders');
-              }}
-              className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
-              title="Экспорт в CSV"
-            >
-              <Download className="w-5 h-5" />
-              <span className="hidden md:inline">Экспорт CSV</span>
-            </button>
-          </div>
-          <div className="relative group">
-            <button
-              onClick={() => {
-                const exportData: ExportableOrder[] = filteredOrders.map((order) => ({
-                  ...order,
-                  technician_name: (order as any).technician_name || null,
-                }));
-                exportToPDF(exportData, 'orders');
-              }}
-              className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors flex items-center gap-2"
-              title="Экспорт в PDF"
-            >
-              <Download className="w-5 h-5" />
-              <span className="hidden md:inline">Экспорт PDF</span>
-            </button>
-          </div>
-          <div className="relative group">
-            <button
-              onClick={() => {
-                const exportData: ExportableOrder[] = filteredOrders.map((order) => ({
-                  ...order,
-                  technician_name: (order as any).technician_name || null,
-                }));
-                exportTo1C(exportData, 'orders');
-              }}
-              className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition-colors flex items-center gap-2"
-              title="Экспорт в 1С"
-            >
-              <Download className="w-5 h-5" />
-              <span className="hidden md:inline">Экспорт 1С</span>
-            </button>
-        </div>
-        {isAdmin && (
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2"
-            >
-            <Plus className="w-5 h-5" />
-            Новый заказ
-          </button>
-        )}
-        </div>
-      </div>
-
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
-        <div className="p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-          <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 dark:text-gray-500 w-5 h-5" />
-            <input
-              type="text"
-              placeholder="Поиск по номеру заказа, клиенту или телефону..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
-            />
-          </div>
           <div className="flex items-center gap-2">
-              <Filter className="text-gray-400 dark:text-gray-500 w-5 h-5" />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-            >
-              <option value="all">Все статусы</option>
-              <option value="pending">Ожидает</option>
-              <option value="in_progress">В работе</option>
-              <option value="completed">Завершено</option>
-              <option value="cancelled">Отменено</option>
-            </select>
+            <h1 className="ui-page-title">Заказы</h1>
+            <span className="cursor-help" title="Быстрые фильтры помогают находить проблемные заказы, а таблица ниже показывает уже отфильтрованную рабочую очередь."><Info className="h-4 w-4 text-[color:var(--text-muted)]" /></span>
           </div>
-            <div className="flex items-center gap-2">
-              <Calendar className="text-gray-400 dark:text-gray-500 w-5 h-5" />
+          <p className="ui-page-subtitle">
+            Контроль очереди ремонта, сроков SLA и финансового результата по активным заказам.
+          </p>
+        </div>
+
+        <div className="ui-actions">
+          <EnhancedButton
+            variant="success"
+            size="sm"
+            icon={Download}
+            onClick={() => exportOrders('csv')}
+          >
+            CSV
+          </EnhancedButton>
+          <EnhancedButton
+            variant="danger"
+            size="sm"
+            icon={Download}
+            onClick={() => exportOrders('pdf')}
+          >
+            PDF
+          </EnhancedButton>
+          <EnhancedButton
+            variant="gradient"
+            size="sm"
+            icon={Download}
+            onClick={() => exportOrders('1c')}
+          >
+            1С
+          </EnhancedButton>
+          {isAdmin && (
+            <EnhancedButton onClick={() => setIsCreateModalOpen(true)} icon={Plus}>
+              Новый заказ
+            </EnhancedButton>
+          )}
+        </div>
+      </section>
+
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <GlassCard className="animate-fade-up p-5">
+          <p className="ui-label">Показано</p>
+          <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+            {filteredStats.total}
+          </p>
+          <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+            Из {orders.length} заказов в базе.
+          </p>
+        </GlassCard>
+        <GlassCard className="animate-fade-up p-5">
+          <p className="ui-label">В работе</p>
+          <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--accent)]">
+            {filteredStats.inProgress}
+          </p>
+          <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+            Активные заказы в обработке.
+          </p>
+        </GlassCard>
+        <GlassCard className="animate-fade-up p-5">
+          <p className="ui-label">Требуют внимания</p>
+          <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--warning)]">
+            {filteredStats.needsAttention}
+          </p>
+          <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+            Заказы с риском по сроку или SLA.
+          </p>
+        </GlassCard>
+        <GlassCard className="animate-fade-up p-5">
+          <p className="ui-label">Выручка</p>
+          <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+            {filteredStats.revenue.toLocaleString('ru-RU')} ₽
+          </p>
+          <p className="mt-2 text-sm text-[color:var(--text-secondary)]">
+            Средний чек {Math.round(filteredStats.avgOrderValue).toLocaleString('ru-RU')} ₽
+          </p>
+        </GlassCard>
+      </section>
+
+      <GlassCard className="overflow-hidden p-0">
+        <div className="border-b border-[color:var(--border-soft)] px-5 py-4">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {quickFilters.map((filter) => {
+                const Icon = filter.icon;
+                const isActive = quickFilter === filter.id;
+                return (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    onClick={() => setQuickFilter(isActive ? null : filter.id)}
+                    className={isActive ? 'ui-chip-active' : 'ui-chip'}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {filter.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="ui-toolbar">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[color:var(--text-muted)]" />
+                <input
+                  type="text"
+                  placeholder="Поиск по номеру заказа, клиенту или телефону"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="ui-input pl-10"
+                />
+              </div>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="ui-input w-full md:w-[11rem]"
+              >
+                <option value="all">Все статусы</option>
+                <option value="pending">Ожидает</option>
+                <option value="in_progress">В работе</option>
+                <option value="completed">Завершено</option>
+                <option value="cancelled">Отменено</option>
+              </select>
+
               <select
                 value={dateFilter}
                 onChange={(e) => setDateFilter(e.target.value)}
-                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+                className="ui-input w-full md:w-[11rem]"
               >
                 <option value="all">Все даты</option>
                 <option value="today">Сегодня</option>
                 <option value="week">Последние 7 дней</option>
                 <option value="month">Последний месяц</option>
-                <option value="custom">Произвольный период</option>
+              </select>
+
+              <select
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+                className="ui-input w-full md:w-[11rem]"
+              >
+                <option value="all">Все приоритеты</option>
+                <option value="low">Низкий</option>
+                <option value="normal">Обычный</option>
+                <option value="high">Высокий</option>
+                <option value="urgent">Срочный</option>
+              </select>
+
+              <select
+                value={technicianFilter}
+                onChange={(e) => setTechnicianFilter(e.target.value)}
+                className="ui-input w-full md:w-[12rem]"
+              >
+                <option value="all">Все техники</option>
+                <option value="none">Без техника</option>
+                {technicians.map((tech) => (
+                  <option key={tech.id} value={tech.id}>
+                    {tech.full_name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={slaStatusFilter}
+                onChange={(e) => setSlaStatusFilter(e.target.value)}
+                className="ui-input w-full md:w-[10rem]"
+              >
+                <option value="all">Все SLA</option>
+                <option value="on_track">В срок</option>
+                <option value="at_risk">Под риском</option>
+                <option value="overdue">Просрочено</option>
               </select>
             </div>
-          </div>
-          {dateFilter === 'custom' && (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-              <span className="text-sm text-gray-600 dark:text-gray-400">Период:</span>
-              <input
-                type="date"
-                value={customStartDate}
-                onChange={(e) => setCustomStartDate(e.target.value)}
-                className="px-3 py-1 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-              />
-              <span className="text-gray-400 dark:text-gray-500">—</span>
-              <input
-                type="date"
-                value={customEndDate}
-                onChange={(e) => setCustomEndDate(e.target.value)}
-                className="px-3 py-1 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-              />
-            </div>
-          )}
-        </div>
-      </div>
 
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-              <tr>
-                <th className="px-4 md:px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Номер заказа
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Клиент
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Устройство
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Статус
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Приоритет
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Описание проблемы
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Техник
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Стоимость
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Дата
-                </th>
-                {isAdmin && (
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Действия
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-              {paginatedOrders.map((order) => (
-                <tr key={order.id} className="hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900 dark:text-white">{order.order_number}</div>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900 dark:text-white">{order.customer_name}</div>
-                    <div className="text-sm text-gray-500 dark:text-gray-400">{order.customer_phone}</div>
-                  </td>
-                  <td className="px-4 md:px-6 py-4">
-                    <div className="text-sm text-gray-900 dark:text-white">
-                      {deviceTypeLabels[order.device_type] || order.device_type}
-                    </div>
-                    {(order.device_brand || order.device_model) && (
-                      <div className="text-sm text-gray-500 dark:text-gray-400">
-                        {order.device_brand} {order.device_model}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                        statusColors[order.status]
-                      }`}
+            <div className="flex flex-col gap-2 rounded-[18px] bg-[color:var(--bg-muted)] px-4 py-3 md:flex-row md:items-start md:justify-between">
+              <div>
+                <p className="ui-helper-strong">Что означают цвета в таблице</p>
+                <p className="ui-helper">
+                  Красный фон обозначает просроченный SLA, жёлтый — заказ под риском, зелёный —
+                  заказ в срок, нейтральный — без SLA-сигнала.
+                </p>
+              </div>
+              <div className="ui-tooltip-inline">
+                <span className="ui-tooltip">?</span>
+                <span>SLA пересчитывается по сроку выполнения заказа.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {sortedOrders.length > 0 ? (
+          <>
+            <EnhancedTable stickyHeader>
+              <thead className="border-b border-[color:var(--border-soft)] bg-[color:var(--bg-muted)]">
+                <tr>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('order_number')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
                     >
-                      {statusLabels[order.status]}
-                    </span>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {priorityLabels[order.priority]}
-                  </td>
-                  <td className="px-4 md:px-6 py-4">
-                    <div className="text-sm text-gray-900 dark:text-white max-w-xs truncate" title={order.issue_description}>
-                      {order.issue_description}
-                    </div>
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {order.technician_name || 'Не назначен'}
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {order.final_cost
-                      ? `${Number(order.final_cost).toLocaleString('ru-RU')} ₽`
-                      : order.estimated_cost
-                      ? `~${Number(order.estimated_cost).toLocaleString('ru-RU')} ₽`
-                      : '-'}
-                  </td>
-                  <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {new Date(order.received_date).toLocaleDateString('ru-RU')}
-                  </td>
+                      Номер
+                      {renderSortIcon('order_number')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('customer_name')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Клиент
+                      {renderSortIcon('customer_name')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>Устройство</EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('status')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Статус
+                      {renderSortIcon('status')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('priority')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Приоритет
+                      {renderSortIcon('priority')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('due_date')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      SLA
+                      {renderSortIcon('due_date')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('technician')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Техник
+                      {renderSortIcon('technician')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('cost')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Стоимость
+                      {renderSortIcon('cost')}
+                    </button>
+                  </EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('date')}
+                      className="flex items-center transition hover:text-[color:var(--text-primary)]"
+                    >
+                      Дата
+                      {renderSortIcon('date')}
+                    </button>
+                  </EnhancedTableHeaderCell>
                   {isAdmin && (
-                    <td className="px-4 md:px-6 py-4 whitespace-nowrap text-sm">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => {
-                            setSelectedOrder(order);
-                            setIsEditModalOpen(true);
-                          }}
-                          className="p-2 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
-                          title="Редактировать"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={async () => {
-                            if (confirm(`Вы уверены, что хотите удалить заказ ${order.order_number}?`)) {
-                              try {
-                                await api.deleteOrder(order.id);
-                                loadOrders();
-                              } catch (error: any) {
-                                alert('Ошибка при удалении: ' + error.message);
-                              }
-                            }
-                          }}
-                          className="p-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                          title="Удалить"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    <EnhancedTableHeaderCell className="text-right">
+                      Действия
+                    </EnhancedTableHeaderCell>
                   )}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {filteredOrders.length > 0 && (
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={setCurrentPage}
-            itemsPerPage={itemsPerPage}
-            totalItems={filteredOrders.length}
-            onItemsPerPageChange={setItemsPerPage}
-          />
+              </thead>
+              <tbody className="divide-y divide-[color:var(--border-soft)] bg-[color:var(--bg-elevated)]">
+                {paginatedOrders.map((order, index) => {
+                  let rowBgColor = '';
+                  if (order.status === 'completed' || order.status === 'cancelled') {
+                    rowBgColor = 'bg-slate-50/65 dark:bg-slate-900/20';
+                  } else if (order.sla_status === 'overdue') {
+                    rowBgColor = 'bg-rose-50/70 dark:bg-rose-950/20';
+                  } else if (order.sla_status === 'at_risk') {
+                    rowBgColor = 'bg-amber-50/70 dark:bg-amber-950/20';
+                  } else if (order.sla_status === 'on_track') {
+                    rowBgColor = 'bg-emerald-50/50 dark:bg-emerald-950/15';
+                  }
+
+                  return (
+                    <EnhancedTableRow
+                      key={order.id}
+                      index={index}
+                      onClick={() => {
+                        if (isAdmin) {
+                          setSelectedOrder(order);
+                          setIsEditModalOpen(true);
+                        }
+                      }}
+                      className={rowBgColor}
+                    >
+                      <EnhancedTableCell>
+                        <div className="text-sm font-semibold text-[color:var(--text-primary)]">
+                          {order.order_number}
+                        </div>
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <div className="text-sm font-medium text-[color:var(--text-primary)]">
+                          {order.customer_name}
+                        </div>
+                        <div className="mt-1 text-sm text-[color:var(--text-secondary)]">
+                          {order.customer_phone}
+                        </div>
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <div className="text-sm text-[color:var(--text-primary)]">
+                          {deviceTypeLabels[order.device_type] || order.device_type}
+                        </div>
+                        {(order.device_brand || order.device_model) && (
+                          <div className="mt-1 text-sm text-[color:var(--text-secondary)]">
+                            {order.device_brand} {order.device_model}
+                          </div>
+                        )}
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <StatusBadge status={order.status} />
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <StatusBadge status={order.priority} />
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        {order.due_date ? (
+                          <div className="flex min-w-[8rem] flex-col gap-1">
+                            <span className="text-sm font-medium text-[color:var(--text-primary)]">
+                              {new Date(order.due_date).toLocaleDateString('ru-RU')}
+                            </span>
+                            {order.sla_hours && (
+                              <span className="text-xs text-[color:var(--text-muted)]">
+                                SLA: {order.sla_hours} ч
+                              </span>
+                            )}
+                            {order.sla_status && <StatusBadge status={order.sla_status} />}
+                          </div>
+                        ) : (
+                          <span className="text-sm text-[color:var(--text-muted)]">Не задан</span>
+                        )}
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <span className="text-sm text-[color:var(--text-primary)]">
+                          {order.technician_name || 'Не назначен'}
+                        </span>
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <span className="text-sm font-medium text-[color:var(--text-primary)]">
+                          {order.final_cost
+                            ? `${Number(order.final_cost).toLocaleString('ru-RU')} ₽`
+                            : order.estimated_cost
+                              ? `~${Number(order.estimated_cost).toLocaleString('ru-RU')} ₽`
+                              : '-'}
+                        </span>
+                      </EnhancedTableCell>
+                      <EnhancedTableCell>
+                        <span className="text-sm text-[color:var(--text-secondary)]">
+                          {new Date(order.received_date).toLocaleDateString('ru-RU')}
+                        </span>
+                      </EnhancedTableCell>
+                      {isAdmin && (
+                        <EnhancedTableCell>
+                          <div className="ui-actions-compact" onClick={(e) => e.stopPropagation()}>
+                            <EnhancedButton
+                              onClick={() => {
+                                setSelectedOrder(order);
+                                setIsEditModalOpen(true);
+                              }}
+                              variant="secondary"
+                              size="sm"
+                              icon={Edit}
+                              className="!p-2"
+                            />
+                            <EnhancedButton
+                              onClick={() => void handleDeleteOrder(order)}
+                              variant="danger"
+                              size="sm"
+                              icon={Trash2}
+                              className="!p-2"
+                            />
+                          </div>
+                        </EnhancedTableCell>
+                      )}
+                    </EnhancedTableRow>
+                  );
+                })}
+              </tbody>
+            </EnhancedTable>
+
+            <div className="border-t border-[color:var(--border-soft)] p-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={setCurrentPage}
+                itemsPerPage={itemsPerPage}
+                totalItems={sortedOrders.length}
+                onItemsPerPageChange={setItemsPerPage}
+              />
+            </div>
+          </>
+        ) : (
+          <div className="p-5">
+            <div className="ui-empty-state">
+              Заказы по текущим фильтрам не найдены. Попробуйте снять часть ограничений или изменить
+              период.
+            </div>
+          </div>
         )}
-      </div>
+      </GlassCard>
+    </div>
 
-      {filteredOrders.length === 0 && (
-        <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-          Заказы не найдены
-        </div>
-      )}
-
-      <CreateOrderModal
+    <CreateOrderModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onSuccess={() => {
-          loadOrders();
+          void loadOrders();
         }}
       />
 
@@ -437,10 +873,10 @@ export function OrdersPage() {
           setSelectedOrder(null);
         }}
         onSuccess={() => {
-          loadOrders();
+          void loadOrders();
         }}
         order={selectedOrder}
       />
-    </div>
+    </>
   );
 }

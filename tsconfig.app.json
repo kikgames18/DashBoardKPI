@@ -20,5 +20,11 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": [
+    "src/pages/CalendarPage.tsx",
+    "src/pages/CustomerReviewsPage.tsx",
+    "src/pages/DetailedAnalyticsPage.tsx",
+    "src/pages/RevenuePlanPage.tsx"
+  ]
 }

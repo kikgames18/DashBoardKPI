@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react';
+import { Download, Edit, Info, Plus, Trash2, UserCheck, UserX, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { Users, UserCheck, UserX, Plus, Edit, Trash2 } from 'lucide-react';
+import { useToastContext } from '../contexts/ToastContext';
 import { CreateTechnicianModal } from '../components/CreateTechnicianModal';
 import { EditTechnicianModal } from '../components/EditTechnicianModal';
+import { Pagination } from '../components/Pagination';
+import { EnhancedButton } from '../components/EnhancedButton';
+import { GlassCard } from '../components/GlassCard';
+import {
+  EnhancedTable,
+  EnhancedTableCell,
+  EnhancedTableHeaderCell,
+  EnhancedTableRow,
+} from '../components/EnhancedTable';
+import { StatusBadge } from '../components/StatusBadge';
+import { exportTechniciansToCSV, exportTechniciansToPDF, exportTechniciansTo1C } from '../utils/export';
 
 interface Technician {
   id: string;
@@ -13,207 +25,309 @@ interface Technician {
   is_active: boolean;
 }
 
+const getStoredItemsPerPage = (key: string) => {
+  if (typeof window === 'undefined') return 10;
+  const parsed = Number(window.localStorage.getItem(key));
+  return [10, 25, 50, 100].includes(parsed) ? parsed : 10;
+};
+
+const specializationLabels: Record<string, string> = {
+  computer: 'Компьютеры',
+  household: 'Бытовая техника',
+  mobile: 'Мобильные устройства',
+  universal: 'Универсальный',
+};
+
 export function TechniciansPage() {
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [loading, setLoading] = useState(true);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedTechnician, setSelectedTechnician] = useState<Technician | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(() =>
+    getStoredItemsPerPage('technicians-items-per-page'),
+  );
   const { isAdmin } = useAuth();
+  const { success, error: showError } = useToastContext();
 
   useEffect(() => {
-    loadTechnicians();
+    void loadTechnicians();
   }, []);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [technicians.length, itemsPerPage]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('technicians-items-per-page', String(itemsPerPage));
+    }
+  }, [itemsPerPage]);
 
   const loadTechnicians = async () => {
     try {
       const data = await api.getTechnicians();
       setTechnicians(data || []);
-    } catch (error) {
-      console.error('Error loading technicians:', error);
+    } catch (error: any) {
+      showError(error.message || 'Не удалось загрузить сотрудников');
     } finally {
       setLoading(false);
     }
   };
 
-  const specializationLabels: Record<string, string> = {
-    computer: 'Компьютеры',
-    household: 'Бытовая техника',
-    mobile: 'Мобильные устройства',
-    universal: 'Универсальный',
+  const handleDeleteTechnician = async (technician: Technician) => {
+    if (!confirm(`Удалить сотрудника ${technician.full_name}?`)) {
+      return;
+    }
+
+    try {
+      await api.deleteTechnician(technician.id);
+      success('Сотрудник удалён');
+      await loadTechnicians();
+    } catch (error: any) {
+      showError(error.message || 'Не удалось удалить сотрудника');
+    }
+  };
+
+  const activeTechnicians = technicians.filter((technician) => technician.is_active);
+  const inactiveTechnicians = technicians.filter((technician) => !technician.is_active);
+  const totalPages = Math.ceil(technicians.length / itemsPerPage);
+  const paginatedTechnicians = technicians.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage,
+  );
+
+  const exportTechnicians = (mode: 'csv' | 'pdf' | '1c') => {
+    const exportData = technicians.map((t) => ({
+      full_name: t.full_name,
+      specialization: t.specialization,
+      hire_date: t.hire_date,
+      is_active: t.is_active,
+    }));
+
+    if (mode === 'csv') {
+      exportTechniciansToCSV(exportData, 'technicians');
+      success('Экспорт в CSV выполнен');
+      return;
+    }
+
+    if (mode === 'pdf') {
+      exportTechniciansToPDF(exportData, 'technicians');
+      success('Экспорт в PDF выполнен');
+      return;
+    }
+
+    exportTechniciansTo1C(exportData, 'technicians');
+    success('Экспорт в 1С выполнен');
   };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-[24rem] items-center justify-center">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[color:var(--accent)]/30 border-t-[color:var(--accent)]" />
       </div>
     );
   }
 
-  const activeTechnicians = technicians.filter((t) => t.is_active);
-  const inactiveTechnicians = technicians.filter((t) => !t.is_active);
-
   return (
-    <div className="p-8">
-      <div className="mb-8 flex items-center justify-between">
+    <>
+    <div className="space-y-8 p-6">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-        <h1 className="text-3xl font-bold text-gray-900">Сотрудники</h1>
-        <p className="text-gray-600 mt-1">Управление техниками и специалистами</p>
+          <div className="flex items-center gap-2">
+            <h1 className="ui-page-title">Сотрудники</h1>
+            <span className="cursor-help" title="Здесь удобно поддерживать активный состав команды и быстро видеть, кого можно назначать в новые заказы."><Info className="h-4 w-4 text-[color:var(--text-muted)]" /></span>
+          </div>
+          <p className="ui-page-subtitle">
+            Управление исполнителями, статусами занятости и базовой кадровой карточкой.
+          </p>
         </div>
-        {isAdmin && (
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2"
-          >
-            <Plus className="w-5 h-5" />
-            Новый сотрудник
-          </button>
-        )}
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+        <div className="flex items-center gap-2">
+          <EnhancedButton variant="success" size="sm" icon={Download} onClick={() => exportTechnicians('csv')}>
+            CSV
+          </EnhancedButton>
+          <EnhancedButton variant="danger" size="sm" icon={Download} onClick={() => exportTechnicians('pdf')}>
+            PDF
+          </EnhancedButton>
+          <EnhancedButton variant="gradient" size="sm" icon={Download} onClick={() => exportTechnicians('1c')}>
+            1С
+          </EnhancedButton>
+          {isAdmin && (
+            <EnhancedButton onClick={() => setIsCreateModalOpen(true)} icon={Plus}>
+              Новый сотрудник
+            </EnhancedButton>
+          )}
+        </div>
+      </section>
+
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <GlassCard className="animate-fade-up p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-gray-600 mb-1">Всего сотрудников</p>
-              <p className="text-3xl font-bold text-gray-900">{technicians.length}</p>
+              <p className="ui-label">Всего сотрудников</p>
+              <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--text-primary)]">
+                {technicians.length}
+              </p>
             </div>
-            <div className="p-3 bg-blue-50 rounded-lg">
-              <Users className="w-6 h-6 text-blue-600" />
+            <div className="rounded-[16px] bg-[color:var(--bg-accent-soft)] p-3">
+              <Users className="h-6 w-6 text-[color:var(--accent)]" />
             </div>
+          </div>
+        </GlassCard>
+
+        <GlassCard className="animate-fade-up p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="ui-label">Активные</p>
+              <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--success)]">
+                {activeTechnicians.length}
+              </p>
+            </div>
+            <div className="rounded-[16px] bg-[color:var(--bg-muted)] p-3">
+              <UserCheck className="h-6 w-6 text-[color:var(--success)]" />
+            </div>
+          </div>
+        </GlassCard>
+
+        <GlassCard className="animate-fade-up p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="ui-label">Неактивные</p>
+              <p className="mt-3 text-3xl font-semibold tracking-tight text-[color:var(--text-secondary)]">
+                {inactiveTechnicians.length}
+              </p>
+            </div>
+            <div className="rounded-[16px] bg-[color:var(--bg-muted)] p-3">
+              <UserX className="h-6 w-6 text-[color:var(--text-secondary)]" />
+            </div>
+          </div>
+        </GlassCard>
+      </section>
+
+      <GlassCard className="overflow-hidden p-0">
+        <div className="border-b border-[color:var(--border-soft)] px-5 py-4">
+          <div className="flex flex-col gap-2">
+            <h2 className="ui-section-title">Команда</h2>
+            <p className="ui-helper">
+              Активный сотрудник доступен для назначения в заказах. Неактивных лучше не удалять без
+              необходимости, чтобы не терять историю.
+            </p>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600 mb-1">Активных</p>
-              <p className="text-3xl font-bold text-green-600">{activeTechnicians.length}</p>
-            </div>
-            <div className="p-3 bg-green-50 rounded-lg">
-              <UserCheck className="w-6 h-6 text-green-600" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600 mb-1">Неактивных</p>
-              <p className="text-3xl font-bold text-gray-400">{inactiveTechnicians.length}</p>
-            </div>
-            <div className="p-3 bg-gray-50 rounded-lg">
-              <UserX className="w-6 h-6 text-gray-400" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 border-b border-gray-200">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  ФИО
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Специализация
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Дата найма
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Статус
-                </th>
-                {isAdmin && (
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Действия
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {technicians.map((technician) => (
-                <tr key={technician.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center">
-                      <div className="flex-shrink-0 h-10 w-10 bg-blue-600 rounded-full flex items-center justify-center text-white font-semibold">
-                        {technician.full_name.split(' ').map((n) => n[0]).join('')}
-                      </div>
-                      <div className="ml-4">
-                        <div className="text-sm font-medium text-gray-900">{technician.full_name}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900">
-                      {technician.specialization
-                        ? specializationLabels[technician.specialization]
-                        : '-'}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900">
-                      {new Date(technician.hire_date).toLocaleDateString('ru-RU')}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                        technician.is_active
-                          ? 'bg-green-100 text-green-800'
-                          : 'bg-gray-100 text-gray-800'
-                      }`}
-                    >
-                      {technician.is_active ? 'Активен' : 'Неактивен'}
-                    </span>
-                  </td>
+        {technicians.length > 0 ? (
+          <>
+            <EnhancedTable stickyHeader>
+              <thead className="border-b border-[color:var(--border-soft)] bg-[color:var(--bg-muted)]">
+                <tr>
+                  <EnhancedTableHeaderCell>Сотрудник</EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>Специализация</EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>Дата найма</EnhancedTableHeaderCell>
+                  <EnhancedTableHeaderCell>Статус</EnhancedTableHeaderCell>
                   {isAdmin && (
-                    <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => {
-                            setSelectedTechnician(technician);
-                            setIsEditModalOpen(true);
-                          }}
-                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                          title="Редактировать"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={async () => {
-                            if (confirm(`Вы уверены, что хотите удалить сотрудника ${technician.full_name}?`)) {
-                              try {
-                                await api.deleteTechnician(technician.id);
-                                loadTechnicians();
-                              } catch (error: any) {
-                                alert('Ошибка при удалении: ' + error.message);
-                              }
-                            }
-                          }}
-                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Удалить"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    <EnhancedTableHeaderCell className="text-right">
+                      Действия
+                    </EnhancedTableHeaderCell>
                   )}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-[color:var(--border-soft)] bg-[color:var(--bg-elevated)]">
+                {paginatedTechnicians.map((technician) => (
+                  <EnhancedTableRow key={technician.id}>
+                    <EnhancedTableCell>
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent)] font-semibold text-white">
+                          {technician.full_name
+                            .split(' ')
+                            .map((name) => name[0])
+                            .join('')}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-[color:var(--text-primary)]">
+                            {technician.full_name}
+                          </div>
+                        </div>
+                      </div>
+                    </EnhancedTableCell>
+                    <EnhancedTableCell>
+                      <span className="text-sm text-[color:var(--text-secondary)]">
+                        {technician.specialization
+                          ? specializationLabels[technician.specialization]
+                          : 'Не указана'}
+                      </span>
+                    </EnhancedTableCell>
+                    <EnhancedTableCell>
+                      <span className="text-sm text-[color:var(--text-secondary)]">
+                        {new Date(technician.hire_date).toLocaleDateString('ru-RU')}
+                      </span>
+                    </EnhancedTableCell>
+                    <EnhancedTableCell>
+                      <StatusBadge
+                        status={technician.is_active ? 'Активен' : 'Неактивен'}
+                        variant="info"
+                      />
+                    </EnhancedTableCell>
+                    {isAdmin && (
+                      <EnhancedTableCell>
+                        <div className="ui-actions-compact">
+                          <EnhancedButton
+                            type="button"
+                            onClick={() => {
+                              setSelectedTechnician(technician);
+                              setIsEditModalOpen(true);
+                            }}
+                            variant="secondary"
+                            size="sm"
+                            icon={Edit}
+                            className="!p-2"
+                            title="Редактировать"
+                          />
+                          <EnhancedButton
+                            type="button"
+                            onClick={() => void handleDeleteTechnician(technician)}
+                            variant="danger"
+                            size="sm"
+                            icon={Trash2}
+                            className="!p-2"
+                            title="Удалить"
+                          />
+                        </div>
+                      </EnhancedTableCell>
+                    )}
+                  </EnhancedTableRow>
+                ))}
+              </tbody>
+            </EnhancedTable>
+
+            <div className="border-t border-[color:var(--border-soft)] p-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={setCurrentPage}
+                itemsPerPage={itemsPerPage}
+                totalItems={technicians.length}
+                onItemsPerPageChange={setItemsPerPage}
+              />
+            </div>
+          </>
+        ) : (
+          <div className="p-5">
+            <div className="ui-empty-state">
+              Пока нет сотрудников. Начните с добавления первого исполнителя, чтобы можно было
+              назначать заказы.
+            </div>
+          </div>
+        )}
+      </GlassCard>
+    </div>
 
       <CreateTechnicianModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onSuccess={() => {
-          loadTechnicians();
+          void loadTechnicians();
         }}
       />
 
@@ -224,10 +338,10 @@ export function TechniciansPage() {
           setSelectedTechnician(null);
         }}
         onSuccess={() => {
-          loadTechnicians();
+          void loadTechnicians();
         }}
         technician={selectedTechnician}
       />
-    </div>
+    </>
   );
 }

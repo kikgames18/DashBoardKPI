@@ -20,63 +20,76 @@ const pool = new Pool({
 
 async function runMigration(filePath, description) {
   try {
-    console.log(`\n📄 Выполняю миграцию: ${description}`);
+    console.log(`\nRunning migration: ${description}`);
     const sql = fs.readFileSync(filePath, 'utf8');
-    
-    // Выполняем весь SQL файл целиком
     await pool.query(sql);
-    
-    console.log(`✅ Миграция выполнена успешно: ${description}`);
+    console.log(`OK: ${description}`);
     return true;
   } catch (error) {
-    // Игнорируем ошибки о том, что объекты уже существуют
-    if (error.message.includes('already exists') || 
-        error.message.includes('уже существует') ||
-        error.code === '42P07' || // duplicate_table
-        error.code === '42710') { // duplicate_object
-      console.log(`⚠️  Пропускаю (уже существует): ${error.message}`);
+    if (
+      error.message.includes('already exists') ||
+      error.code === '42P07' ||
+      error.code === '42710' ||
+      error.code === '42701'
+    ) {
+      console.log(`Skip existing objects: ${error.message}`);
       return true;
     }
-    console.error(`❌ Ошибка при выполнении миграции ${description}:`, error.message);
+
+    console.error(`Failed migration "${description}": ${error.message}`);
     throw error;
   }
 }
 
 async function main() {
   try {
-    console.log('🚀 Начинаю выполнение миграций базы данных...\n');
-    console.log(`📊 Подключение к базе данных: ${process.env.DB_NAME || 'service_kpi'}`);
-    
-    // Проверка подключения
+    console.log('Starting database migrations...\n');
     await pool.query('SELECT 1');
-    console.log('✅ Подключение к базе данных установлено\n');
+    console.log(`Connected to database: ${process.env.DB_NAME || 'service_kpi'}\n`);
 
     const migrations = [
       {
-        path: path.join(__dirname, 'migrations', '01_create_schema_fixed.sql'),
-        description: 'Основная схема базы данных (без Supabase)'
+        path: path.join(__dirname, 'migrations', 'final_schema.sql'),
+        description: 'Consolidated final schema (all tables, indexes, triggers, defaults)',
       },
       {
-        path: path.join(__dirname, 'migrations', 'complete_setup.sql'),
-        description: 'Создание тестового пользователя'
-      }
+        path: path.join(__dirname, 'migrations', 'add_phone_to_profiles.sql'),
+        description: 'Add phone column to profiles (incremental patch)',
+      },
+      {
+        path: path.join(__dirname, 'migrations', 'add_profile_id_to_customers.sql'),
+        description: 'Add profile_id to customers table (incremental patch)',
+      },
+      {
+        path: path.join(__dirname, 'migrations', 'consolidate_reviews.sql'),
+        description: 'Consolidate customer_reviews into customer_feedback (incremental patch)',
+      },
+      {
+        path: path.join(__dirname, 'migrations', 'add_kpi_targets.sql'),
+        description: 'Create kpi_targets table for editable KPI settings',
+      },
+      {
+        path: path.join(__dirname, 'migrations', 'update_kpi_thresholds.sql'),
+        description: 'Widen warning/critical gap in kpi_targets thresholds',
+      },
+      {
+        path: path.join(__dirname, 'migrations', 'update_integration_types.sql'),
+        description: 'Update integration types — remove sms/telegram, add google_sheets',
+      },
     ];
 
     for (const migration of migrations) {
       if (fs.existsSync(migration.path)) {
         await runMigration(migration.path, migration.description);
       } else {
-        console.log(`⚠️  Файл не найден: ${migration.path}`);
+        console.log(`Missing migration file: ${migration.path}`);
       }
     }
 
-    console.log('\n✅ Все миграции выполнены успешно!');
-    console.log('\n📝 Тестовый пользователь:');
-    console.log('   Email: admin@service.ru');
-    console.log('   Пароль: admin123');
-    
+    console.log('\nAll migrations completed successfully.');
+    console.log('Default admin: admin@service.ru / admin123');
   } catch (error) {
-    console.error('\n❌ Критическая ошибка:', error);
+    console.error('\nCritical migration error:', error);
     process.exit(1);
   } finally {
     await pool.end();

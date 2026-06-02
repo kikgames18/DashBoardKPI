@@ -5,7 +5,8 @@ interface User {
   id: string;
   email: string;
   full_name: string | null;
-  role: string;
+  phone?: string | null;
+  role: 'admin' | 'user';
 }
 
 interface AuthContextType {
@@ -13,7 +14,7 @@ interface AuthContextType {
   profile: Profile | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
-  signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
+  signUp: (email: string, password: string, fullName: string, phone?: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   isAdmin: boolean;
 }
@@ -61,9 +62,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signUp = async (email: string, password: string, fullName: string) => {
+  const signUp = async (email: string, password: string, fullName: string, phone?: string) => {
     try {
-      const { user: userData } = await api.register(email, password, fullName);
+      const { user: userData } = await api.register(email, password, fullName, phone);
       setUser(userData);
       setProfile(userData);
       return { error: null };
