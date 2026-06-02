@@ -1,4 +1,5 @@
 import pg from 'pg';
+import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -12,6 +13,25 @@ const pool = new Pool({
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || '123',
 });
+
+async function ensureAdminUser() {
+  const existing = await pool.query("SELECT id FROM profiles WHERE email = 'admin@service.ru'");
+  if (existing.rows.length > 0) {
+    console.log('Admin user already exists');
+    return;
+  }
+
+  const userIdResult = await pool.query('SELECT gen_random_uuid() as id');
+  const userId = userIdResult.rows[0].id;
+  const passwordHash = await bcrypt.hash('admin123', 10);
+
+  await pool.query(
+    `INSERT INTO profiles (id, email, full_name, role, password_hash)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [userId, 'admin@service.ru', 'Администратор', 'admin', passwordHash],
+  );
+  console.log('Created admin user: admin@service.ru / admin123');
+}
 
 const technicianTemplates = [
   { full_name: 'Иванов Иван', specialization: 'computer', hire_offset_days: 420 },
@@ -731,6 +751,7 @@ async function seedData() {
     console.log('Starting database demo data seed...');
     await pool.query('SELECT 1');
 
+    await ensureAdminUser();
     const technicians = await ensureTechnicians();
     const customers = await ensureCustomers();
     const orders = await ensureOrders(technicians, customers);

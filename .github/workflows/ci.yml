@@ -85,7 +85,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm install
 
       - name: TypeScript check
         run: npm run typecheck
