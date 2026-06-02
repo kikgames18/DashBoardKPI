@@ -5,6 +5,9 @@
   <img src="https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white" alt="Tailwind" />
   <img src="https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker" />
+  <br/><br/>
+  <img src="https://github.com/kikgames18/DashBoardKPI/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
 </div>
 
 <br />
@@ -30,14 +33,10 @@
 - [Technology stack](#-technology-stack)
 - [Project structure](#-project-structure)
 - [How to install and run](#-how-to-install-and-run)
-  - [Step 1: Install Node.js](#step-1-install-nodejs)
-  - [Step 2: Install PostgreSQL](#step-2-install-postgresql)
-  - [Step 3: Set up the database](#step-3-set-up-the-database)
-  - [Step 4: Configure the project](#step-4-configure-the-project)
-  - [Step 5: Install dependencies](#step-5-install-dependencies)
-  - [Step 6: Run migrations](#step-6-run-migrations)
-  - [Step 7: Load demo data](#step-7-load-demo-data-optional)
-  - [Step 8: Start the application](#step-8-start-the-application)
+  - [Вариант A — PostgreSQL + Node.js вручную](#вариант-a--postgresql--nodejs-вручную)
+  - [Вариант B — Docker](#вариант-b--docker)
+  - [Вариант C — Через дамп БД](#вариант-c--через-дамп-бд)
+- [Подробная инструкция развёртывания](./HOWTOUSE.md)
 - [Default accounts](#-default-accounts)
 - [All commands](#-all-commands)
 - [API Documentation](#-api-documentation)
@@ -130,6 +129,17 @@ The interface is in **Russian**, designed for real service centers in Russia/CIS
 - Total revenue and completed orders count
 - Last order date
 - Quick customer selection when creating orders
+
+### 🤖 CI & Testing
+
+- **GitHub Actions CI** — автоматическая проверка при каждом пуше:
+  - Поднимает PostgreSQL в контейнере
+  - Накатывает миграции и демо-данные
+  - Прогоняет 16 API тестов (auth, profile, orders, customers, technicians)
+  - Проверяет TypeScript и сборку фронтенда
+  - Статус: ![CI](https://github.com/kikgames18/DashBoardKPI/actions/workflows/ci.yml/badge.svg)
+- **16 API тестов** на vitest + supertest. Запуск: `cd server && npm test`
+- **Docker-поддержка**: `docker compose up -d` — поднимает PostgreSQL + сервер
 
 ### 📦 Inventory
 
@@ -284,139 +294,74 @@ The interface is in **Russian**, designed for real service centers in Russia/CIS
 
 ## 🚀 How to install and run
 
-### Step 1: Install Node.js
+Есть три варианта, выбирай под свою ситуацию. Подробная пошаговая инструкция по каждому — в отдельном [HOWTOUSE.md](./HOWTOUSE.md).
 
-This project requires **Node.js version 20 or higher**.
+### Вариант A — PostgreSQL + Node.js вручную
 
-1. Go to [nodejs.org](https://nodejs.org)
-2. Download the **LTS** version (20.x or higher)
-3. Run the installer — just click "Next" all the way
-4. After installation, open **Command Prompt** (cmd) or **PowerShell** and type:
-   ```bash
-   node --version
-   ```
-   You should see something like `v20.x.x`
-
-### Step 2: Install PostgreSQL
-
-This project requires **PostgreSQL 15 or higher**.
-
-1. Go to [postgresql.org/download](https://www.postgresql.org/download/)
-2. Download the installer for Windows
-3. During installation:
-   - Set password for the `postgres` user (remember it!)
-   - Leave default port **5432**
-   - Make sure to install **pgAdmin** (GUI tool)
-4. After installation, search for **pgAdmin** and open it
-5. Connect to the server using the password you set
-
-### Step 3: Set up the database
-
-1. Open **pgAdmin**
-2. Right-click on **Databases** → **Create** → **Database**
-3. Name: `service_kpi`
-4. Save
-
-Or via command line (if you know how):
-```bash
-createdb -U postgres service_kpi
-```
-
-### Step 4: Configure the project
-
-1. Open the project folder (`DashBoardKPI`)
-2. Navigate to `server` folder
-3. Find the file `.env.example`
-4. **Make a copy** and rename it to `.env`
-5. Open `.env` in any text editor (Notepad, VS Code)
-6. It should look like this:
-
-```
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=service_kpi
-DB_USER=postgres
-DB_PASSWORD=123
-JWT_SECRET=your-secret-key-change-in-production
-PORT=3001
-```
-
-7. Change `DB_PASSWORD` to the password you set during PostgreSQL installation
-8. Save the file
-
-### Step 5: Install dependencies
-
-Open **Command Prompt** (cmd) or **PowerShell** in the project folder and run:
+**Нужно:** установленные PostgreSQL и Node.js
 
 ```bash
-# Install frontend dependencies
+# 1. Клонировать
+git clone https://github.com/kikgames18/DashBoardKPI.git
+cd DashBoardKPI/project
+
+# 2. Настроить .env в server/
+#    Создать server/.env, вписать пароль от PostgreSQL
+
+# 3. Установить зависимости
+cd server && npm install && cd ..
 npm install
 
-# Go to server folder and install backend dependencies
+# 4. Создать БД
+psql -U postgres -c "CREATE DATABASE service_kpi;"
+
+# 5. Миграции + демо-данные
 cd server
-npm install
+node run-migrations.js
+node seed-data.js
 cd ..
-```
 
-This will download all required libraries. Wait for it to finish (may take 1-2 minutes).
+# 6. Запустить (два терминала)
+cd server && npm run dev    # бэкенд :3001
+npm run dev                 # фронтенд :5173
+#                                                   
 
-### Step 6: Run migrations
+### Вариант B — Docker
 
-Migrations create all the necessary tables in the database:
-
-```bash
-npm run migrate
-```
-
-You should see something like:
-```
-Starting database migrations...
-Connected to database: service_kpi
-
-Running migration: Consolidated final schema...
-OK: Consolidated final schema
-
-Running migration: Add phone column to profiles...
-OK: Add phone column to profiles
-
-...and so on
-
-All migrations completed successfully.
-Default admin: admin@service.ru / admin123
-```
-
-If you see errors like "already exists" — that's fine, it means the tables are already there.
-
-### Step 7: Load demo data (optional)
-
-To fill the database with sample data (orders, technicians, customers, etc.):
+**Нужно:** только Docker Desktop. PostgreSQL и Node.js НЕ нужны.
 
 ```bash
-npm run seed
-```
+# 1. Клонировать
+git clone https://github.com/kikgames18/DashBoardKPI.git
+cd DashBoardKPI/project
 
-This creates:
-- 8 technicians with Russian names
-- 50+ orders with realistic data
-- Customers with order history
-- KPI targets with thresholds
-- Revenue plan for the current year
+# 2. Создать .env в корне с DB_PASSWORD=postgres
 
-### Step 8: Start the application
+# 3. Запустить контейнеры
+docker compose up -d
 
-You need to run **two terminals** (two command prompts):
+# 4. Миграции + демо-данные (внутри контейнера)
+docker compose exec server node run-migrations.js
+docker compose exec server node seed-data.js
 
-**Terminal 1 — Backend (server):**
-```bash
-npm run dev:server
-```
-Wait until you see: `Server running on port 3001`
-
-**Terminal 2 — Frontend (client):**
-```bash
+# 5. Фронтенд (локально, НЕ в Docker)
+npm install
 npm run dev
+#                                                                   
+
+### Вариант C — Через дамп БД
+
+**Если на старом ПК уже есть данные** — снять дамп и восстановить на новом.
+
+```bash
+# На старом ПК:
+pg_dump -U postgres -d service_kpi -F c -f backup.dump
+
+# На новом ПК (после git clone):
+psql -U postgres -c "CREATE DATABASE service_kpi;"
+pg_restore -U postgres -d service_kpi --clean --if-exists backup.dump
+# Миграции и seed НЕ нужны — БД уже готова
 ```
-This will open `http://localhost:5173` in your browser automatically.
 
 ---
 
@@ -441,6 +386,11 @@ This will open `http://localhost:5173` in your browser automatically.
 | `npm run test` | Run automated tests |
 | `npm run migrate` | Create/update database tables |
 | `npm run seed` | Fill database with demo data |
+| `npm run test` (в server/) | Run 16 API tests with vitest |
+| `docker compose up -d` | Start PostgreSQL + server in containers |
+| `docker compose down` | Stop and remove containers |
+| `docker compose exec server node run-migrations.js` | Run migrations in Docker |
+| `docker compose exec server node seed-data.js` | Seed data in Docker |
 
 ---
 
